@@ -1,0 +1,1 @@
+A simple character binder that allows you to create a character sheet for almost any TTRPG, including ones you make up on the spot. A proper README will be added once the website is complete.
