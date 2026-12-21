@@ -1,0 +1,131 @@
+"use client";
+
+import { useEffect, useState, type SubmitEvent } from "react";
+import { unstable_rethrow } from "next/navigation";
+import { CheckCircle, LogOut, Pencil, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { logout } from "@/lib/logout";
+import { changeAccount, type Errors, type Operation } from "./server";
+
+type Mode = Operation | "logout" | "warning";
+const labels = { username: "Username", email: "Email", password: "Password" };
+const titles = {
+  username: "Edit username", email: "Edit email", password: "Edit password",
+  logout: "Are you sure you want to log out?",
+  warning: "Are you sure you want to delete your account?",
+  delete: "Confirm account deletion",
+};
+const descriptions = {
+  username: "Choose a new username for your account.",
+  email: "Enter the new email address you’ll use to log in.",
+  password: "Changing your password signs you out on other devices.",
+  logout: "You can log back in at any time.",
+  warning: "This permanently deletes your account, characters, blueprints and parties. You cannot undo this.",
+  delete: "Enter your username and password to confirm deletion.",
+};
+const fields = {
+  username: ["username"], email: ["email"], password: ["current", "password"],
+  delete: ["username", "current"], warning: [], logout: [],
+} as const;
+
+export default function AccountClient({ username, email }: { username: string; email: string }) {
+  const [mode, setMode] = useState<Mode | null>(null);
+  const [errors, setErrors] = useState<Errors>({});
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState("");
+  const values = { username, email, password: "*****" };
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  function open(next: Mode | null) {
+    setErrors({});
+    setNotice("");
+    setMode(next);
+  }
+
+  async function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!mode || pending) return;
+    if (mode === "warning") return open("delete");
+    const data = new FormData(event.currentTarget);
+    setPending(true);
+    try {
+      if (mode === "logout") return await logout();
+      const result = await changeAccount(mode, data);
+      if (Object.keys(result).length) return setErrors(result);
+      setMode(null);
+      if (mode !== "delete") setNotice(labels[mode] + " changed successfully.");
+    } catch (error) {
+      unstable_rethrow(error);
+      setErrors({ form: "Could not complete the request. Please try again." });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="grid flex-1 place-items-center px-5 py-16">
+      <Card className="w-full max-w-lg gap-6 p-6 sm:p-8">
+        <h1 className="text-center text-3xl font-bold">Account</h1>
+        <dl className="divide-y">
+          {(["username", "email", "password"] as const).map(key => (
+            <div key={key} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 py-4">
+              <dt className="text-muted-foreground">{labels[key]}</dt>
+              <dd className="col-start-1 text-base font-medium wrap-anywhere">{values[key]}</dd>
+              <dd className="col-start-2 row-span-2 row-start-1">
+                <Button variant="ghost" className="text-blue-300" aria-label={"Edit " + key} onClick={() => open(key)}>
+                  <Pencil /> Edit
+                </Button>
+              </dd>
+            </div>
+          ))}
+        </dl>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Button variant="outline" className="h-11" onClick={() => open("logout")}><LogOut /> Logout</Button>
+          <Button variant="destructive" className="h-11" onClick={() => open("warning")}><Trash2 /> Delete Account</Button>
+        </div>
+      </Card>
+      {notice && <div role="status" className="fixed top-6 right-6 z-50 flex items-center gap-2 rounded-lg border bg-card p-4 text-emerald-300 shadow-lg">
+        <CheckCircle size={18} />{notice}
+      </div>}
+      <Dialog open={!!mode} onOpenChange={shown => { if (!shown && !pending) open(null); }}>
+        {mode && <DialogContent key={mode} showCloseButton={!pending}>
+          <DialogTitle>{titles[mode]}</DialogTitle>
+          <DialogDescription>{descriptions[mode]}</DialogDescription>
+          <form noValidate method="post" className="space-y-5" onSubmit={submit}>
+            {fields[mode].map(key => {
+              const secret = key === "password" || key === "current";
+              const label = key === "current" ? "Current password" : mode === "delete" ? "Username" : "New " + key;
+              return (
+                <div key={key}>
+                  <label htmlFor={key} className="text-sm font-medium">{label}</label>
+                  <Input id={key} name={key} required readOnly={pending}
+                    type={secret ? "password" : key === "email" ? "email" : "text"}
+                    autoComplete={secret ? key === "current" ? "current-password" : "new-password" : key}
+                    className="mt-2 h-11 dark:aria-invalid:border-destructive"
+                    aria-invalid={!!errors[key]} aria-describedby={key + "-error"}
+                    onChange={() => setErrors(prev => ({ ...prev, [key]: undefined }))} />
+                  <p id={key + "-error"} aria-live="polite" className="mt-2 text-sm text-destructive empty:hidden">{errors[key]}</p>
+                </div>
+              );
+            })}
+            {errors.form && <p role="alert" className="text-destructive">{errors.form}</p>}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={pending} onClick={() => open(null)}>Cancel</Button>
+              <Button type="submit" disabled={pending} variant={mode === "warning" || mode === "delete" ? "destructive" : "default"}>
+                {pending ? "Working…" : mode === "warning" ? "Continue" : mode === "delete" ? "Confirm deletion" : mode === "logout" ? "Confirm" : "Save changes"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>}
+      </Dialog>
+    </div>
+  );
+}
