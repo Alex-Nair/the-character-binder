@@ -98,11 +98,13 @@ export function installContext(r, input) {
       r.fail("Unknown inspection or incorrect arguments");
     const what =
       match[2] === "Categories" ? "category" : match[2].toLowerCase();
-    const items = members(scope, what).filter(
-      (item) =>
-        !args.length || item.name === args[0] || item.identifier === args[0],
-    );
-    return match[1] === "has" ? items.length > 0 : items.length;
+    const items = members(scope, what);
+    if (!args.length) return items.length;
+    const matches = (item) => item.name === args[0] || item.identifier === args[0];
+    if (match[1] === "has") return items.some(matches);
+    let count = 0;
+    for (const item of items) if (matches(item)) count++;
+    return count;
   }
   for (const noun of [
     "Category",

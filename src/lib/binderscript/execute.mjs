@@ -32,7 +32,10 @@ export function execute(r, features) {
       functions: r.functions,
       visibility: r.visibility,
     });
-    const before = structuredClone(state());
+    // Function definitions are immutable syntax. Only their bindings can change.
+    const { functions, ...mutable } = state();
+    const before = structuredClone(mutable);
+    before.functions = new Map(functions);
     r.feature = feature;
     try {
       bytes += Buffer.byteLength(feature.functionCode);

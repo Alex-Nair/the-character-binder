@@ -1,5 +1,5 @@
 import { lex, Fault } from "./lexer.mjs";
-const levels = ["or", "and", "== !=", "< <= > >=", "+ -", "* / %", "**"].map(
+const levels = ["or", "and", "== !=", "< <= > >= in", "+ -", "* / %", "**"].map(
   (s) => s.split(" "),
 );
 export const reserved =

@@ -53,6 +53,11 @@ export class Runtime {
     return String(v);
   }
   binary(s, a, b) {
+    if (s === "in") {
+      if (!Array.isArray(b)) this.fail("Expected a list after in");
+      this.tick(b.length);
+      return b.includes(a);
+    }
     if (s === "==" || s === "!=") return (a === b) === (s === "==");
     if (s === "+" && (typeof a === "string" || typeof b === "string"))
       return this.check(this.display(a) + this.display(b));
@@ -344,6 +349,10 @@ export class Runtime {
     }
   }
   call(n) {
+    if (n.base.op === "field" && n.base.key === "keys") {
+      if (n.args.length) this.fail("Wrong argument count: keys");
+      return this.builtins.get("keys")(this.eval(n.base.base));
+    }
     if (n.base.op === "field" && this.context)
       return this.context.method(
         n.base,
@@ -380,9 +389,19 @@ export class Runtime {
       this.depth--;
     }
   }
+  // Cache only syntax within this calculation. Always evaluate against live state.
+  syntax(source, inline = false) {
+    if (source.length > 512) return parse(source, inline);
+    const cache = inline ? (this.expressions ??= new Map()) : (this.scripts ??= new Map());
+    if (cache.has(source)) return cache.get(source);
+    const tree = parse(source, inline);
+    if (cache.size >= 32) cache.delete(cache.keys().next().value);
+    cache.set(source, tree);
+    return tree;
+  }
   run(source) {
     this.steps = 0;
-    if (this.block(parse(source), false))
+    if (this.block(this.syntax(source), false))
       this.fail("Unexpected control statement");
   }
 }

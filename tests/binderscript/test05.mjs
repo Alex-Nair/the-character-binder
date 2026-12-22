@@ -32,7 +32,7 @@ test("rollback nested mutations and declarations", async () => {
   assert.equal(out.attributes[0].value, 9);
   assert.equal(out.errors.length, 1);
 });
-test("excessive recursion, string growth and input size", async () => {
+test("later features run after individual resource limit failures", async () => {
   const out = await run(
     "function f(){return f()} f()",
     'var s="x";while(true){s+=s}',
@@ -41,5 +41,7 @@ test("excessive recursion, string growth and input size", async () => {
   );
   assert.equal(out.errors.length, 3);
   assert.equal(out.attributes[0].value, 1);
+});
+test("oversized worker input is rejected", async () => {
   await assert.rejects(run("x".repeat(1100000)), /MiB/);
 });

@@ -1,7 +1,7 @@
 import { Runtime } from "./interpreter.mjs";
 import { installContext } from "./context.mjs";
 import { parameters } from "./parameters.mjs";
-import { parse, reserved } from "./parser.mjs";
+import { reserved } from "./parser.mjs";
 import { diagnostic } from "./execute.mjs";
 function installRandom(r) {
   let remaining = 200;
@@ -62,7 +62,7 @@ function installRandom(r) {
       !/^[-0-9dD+*/%().\s]+$/.test(args[0])
     )
       r.fail("Expected a dice expression such as 2d6 + 2");
-    return roll(parse(args[0], true));
+    return roll(r.syntax(args[0], true));
   });
 }
 function bind(r, { name, type, line }, values) {

@@ -1,4 +1,3 @@
-import { parse } from "./parser.mjs";
 import { Fault } from "./lexer.mjs";
 import { diagnostic } from "./execute.mjs";
 // Match braces outside strings, including dictionary literals.
@@ -53,7 +52,7 @@ export function interpolate(r, input, errors) {
       try {
         if (end < 0) throw new Fault("Expected } on the same line");
         r.steps = 0;
-        const value = r.display(r.eval(parse(source.slice(i + 1, end), true)));
+        const value = r.display(r.eval(r.syntax(source.slice(i + 1, end), true)));
         output += value.length;
         if (output > outputLimit) throw new Fault("Interpolation output limit");
         text += value;

@@ -41,13 +41,19 @@ export function builtins(r) {
   add("lower", 1, (x) => text(x).toLowerCase());
   add("upper", 1, (x) => text(x).toUpperCase());
   add("trim", 1, (x) => text(x).trim());
-  add("length", 1, (x) =>
-    x instanceof Map
-      ? x.size
-      : typeof x === "string"
-        ? x.length
-        : list(x).length,
-  );
+  add("length", 1, (x) => {
+    if (x instanceof Map) return x.size;
+    if (typeof x !== "string") return list(x).length;
+    // Count the same positions as indexing and slicing without copying the string.
+    let count = x.length;
+    for (let i = 0; i < x.length; i++) {
+      if (x.codePointAt(i) > 0xffff) {
+        count--;
+        i++;
+      }
+    }
+    return count;
+  });
   add("contains", 2, (v, x) =>
     v instanceof Map
       ? v.has(x)

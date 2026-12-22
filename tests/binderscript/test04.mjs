@@ -8,10 +8,15 @@ test("collections and foreach", () => {
   );
   assert.equal(r.scopes[0].get("total"), 12);
 });
-test("math and text", () => {
+test("joining and uppercasing text", () => {
   const r = new Runtime();
-  r.run('global var result=upper(join(["a","b"],"-"))+floor(sqrt(10))');
-  assert.equal(r.globals.get("result"), "A-B3");
+  r.run('global var result=upper(join(["a","b"],"-"))');
+  assert.equal(r.globals.get("result"), "A-B");
+});
+test("floor rounds a square root down", () => {
+  const r = new Runtime();
+  r.run("global var result=floor(sqrt(10))");
+  assert.equal(r.globals.get("result"), 3);
 });
 test("invalid sizes and indexing", () => {
   for (const s of [

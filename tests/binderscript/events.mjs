@@ -26,20 +26,29 @@ function run(functionCode, args = []) {
     args,
   });
 }
-test("typed parameters, list strings, calculated variables and clamping", async () => {
+test("typed event parameters drive calculated damage", async () => {
   const result = await run(
     "param hit: boolean\nparam damage: number\nparam targets: list\nparam name: string\nif(hit and contains(targets,name)){health-=damage+str}",
     [["true"], ["2.5"], ["A", "B"], ["B"]],
   );
   assert.deepEqual(result.changes, [{ id: 1, value: 42.5 }]);
+});
+test("event changes clamp to statistic bounds", async () => {
   assert.equal((await run("health+=90")).changes[0].value, 100);
   assert.equal((await run("health.value-=90")).changes[0].value, 0);
 });
-test("dice strings, bare rolls, nested arithmetic, inclusive random and uniform", async () => {
-  const result = await run(
-    'health=roll(2d1 + 2)+roll("4d1 + 2d1 + (3d1 + 3) / 2")+random(1,1)+uniform(0.5,0.5)',
-  );
-  assert.deepEqual(result.changes, [{ id: 1, value: 14.5 }]);
+for (const [expression, value] of [
+  ["roll(2d1 + 2)", 4],
+  ['roll("4d1 + 2d1 + (3d1 + 3) / 2")', 9],
+  ["random(1,1)", 1],
+  ["uniform(0.5,0.5)", 0.5],
+]) {
+  test(expression + " yields " + value, async () => {
+    const result = await run("health=" + expression);
+    assert.deepEqual(result.changes, [{ id: 1, value }]);
+  });
+}
+test("two dice plus a modifier stay in range", async () => {
   const v = (await run("health=roll(2d6 + 2)")).changes[0].value;
   assert(v >= 4 && v <= 14 && Number.isInteger(v));
 });

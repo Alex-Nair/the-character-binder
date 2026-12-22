@@ -1,5 +1,23 @@
 # BinderScript
 
+### Collections and text
+
+```
+var gear = ["bow", "rope"]
+var prices = {"bow": 25, "rope": 1}
+var equipped = "bow" in gear
+var affordable = "rope" in prices.keys() and prices["rope"] < 5
+var items = length(gear)
+var entries = length(prices)
+var letters = length("A🎲")
+```
+
+All three lengths above are 2. Text length counts Unicode code points.
+`in` requires a list on the right and uses the same equality as list
+`contains`, with no type conversion. It has comparison precedence.
+`prices.keys()` and `keys(prices)` return a fresh list of unique string keys
+in insertion order. Updating a key preserves its position.
+
 Run `pnpm test:binderscript` from the project root. Tests use synthetic inputs and an in-memory SQLite database.
 
 ## A first sheet
