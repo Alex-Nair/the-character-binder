@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:binderscript": "node --import tsx --test tests/binderscript/*.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.10.0",

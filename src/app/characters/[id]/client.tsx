@@ -1,7 +1,7 @@
 "use client";
 import { useState, useLayoutEffect, useRef, type SubmitEvent } from "react";
 import { unstable_rethrow } from "next/navigation";
-import { Settings, Plus, EyeOff } from "lucide-react";
+import { Settings, Plus, EyeOff, CircleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -20,7 +20,7 @@ import {
   control,
   type Entry,
 } from "@/components/sheet/editor";
-import { kinds, maximum, type Kind } from "@/lib/sheet/options";
+import { kinds, type Kind } from "@/lib/sheet/options";
 import type { Sheet } from "@/lib/sheet/data";
 import { saveCharacter } from "./server";
 
@@ -33,6 +33,7 @@ type Mode =
   | "Edit"
   | "Delete"
   | "Value"
+  | "Errors"
   | "Hidden";
 type Modal = { mode: Mode; kind?: Kind; row?: Entry };
 
@@ -54,8 +55,8 @@ export default function Client({ initial }: { initial: Sheet }) {
   const write = role !== "READER";
   const category = data.Category.find((c) => c.id === selected);
   const sections = data.Section.filter((s) => s.categoryId === selected);
-  const hidden = [...data.Variable, ...data.Feature].filter(
-    (r) => r.hidden && sections.some((s) => s.id === r.sectionId),
+  const hidden = [...data.Statistic, ...data.Variable, ...data.Feature].filter(
+    (r) => r.concealed && sections.some((s) => s.id === r.sectionId),
   );
   const { mode, kind, row } = modal ?? {};
   function open(next: Modal | null) {
@@ -70,9 +71,12 @@ export default function Client({ initial }: { initial: Sheet }) {
     const nav = tabs.current;
     const active = nav?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (!nav || !active) return;
-    const offset = active.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+    const offset =
+      active.getBoundingClientRect().left - nav.getBoundingClientRect().left;
     if (offset < 0 || offset + active.clientWidth > nav.clientWidth) {
-      nav.scrollBy({ left: offset + (active.clientWidth - nav.clientWidth) / 2 });
+      nav.scrollBy({
+        left: offset + (active.clientWidth - nav.clientWidth) / 2,
+      });
     }
   }, [category?.id, category?.sortOrder, category?.name]);
   async function save(form: FormData, dialog = false) {
@@ -137,23 +141,25 @@ export default function Client({ initial }: { initial: Sheet }) {
         ? row?.name
         : null;
   const title =
-    mode === "Edit"
-      ? (row ? "Edit " : "New ") + kind
-      : mode === "Value"
-        ? row?.name
-        : mode === "Delete"
-          ? "Delete " + kind + "?"
-          : mode === "Warning"
-            ? "Delete this character?"
-            : mode === "Destroy"
-              ? "Confirm character deletion"
-              : mode === "Share"
-                ? "Manage access"
-                : mode === "Hidden"
-                  ? "Hidden entries"
-                  : mode === "Add"
-                    ? "Add to sheet"
-                    : "Character settings";
+    mode === "Errors"
+      ? "BinderScript errors"
+      : mode === "Edit"
+        ? (row ? "Edit " : "New ") + kind
+        : mode === "Value"
+          ? row?.name
+          : mode === "Delete"
+            ? "Delete " + kind + "?"
+            : mode === "Warning"
+              ? "Delete this character?"
+              : mode === "Destroy"
+                ? "Confirm character deletion"
+                : mode === "Share"
+                  ? "Manage access"
+                  : mode === "Hidden"
+                    ? "Hidden entries"
+                    : mode === "Add"
+                      ? "Add to sheet"
+                      : "Character settings";
   return (
     <div className="min-w-0 px-4 pt-4 pb-28 sm:px-8">
       <header className="relative flex min-h-10 items-center justify-center px-12">
@@ -171,7 +177,11 @@ export default function Client({ initial }: { initial: Sheet }) {
           </Button>
         )}
       </header>
-      <nav ref={tabs} aria-label="Categories" className="my-3 overflow-x-auto pb-2">
+      <nav
+        ref={tabs}
+        aria-label="Categories"
+        className="my-3 overflow-x-auto pb-2"
+      >
         <div className="mx-auto flex w-max gap-2">
           {[...data.Category, { id: 0, name: "Metadata", icon: "" }].map(
             (c) => (
@@ -221,6 +231,16 @@ export default function Client({ initial }: { initial: Sheet }) {
       )}
       {write && (
         <div className="fixed right-5 bottom-5 z-10 flex items-center gap-3 rounded-full border bg-card p-2 shadow-xl">
+          {!!data.errors.length && (
+            <Button
+              variant="ghost"
+              className="text-amber-300"
+              aria-label="BinderScript errors"
+              onClick={() => open({ mode: "Errors" })}
+            >
+              <CircleAlert /> {data.errors.length}
+            </Button>
+          )}
           {!!hidden.length && (
             <Button
               variant="ghost"
@@ -267,7 +287,19 @@ export default function Client({ initial }: { initial: Sheet }) {
                   " and everything inside it. This cannot be undone."
                 : sheet.name}
             </DialogDescription>
-            {mode === "Add" ? (
+            {mode === "Errors" ? (
+              <ol className="divide-y wrap-anywhere">
+                {data.errors.map((issue, index) => (
+                  <li key={index} className="space-y-1 py-3">
+                    <strong>{issue.name}</strong>
+                    <p className="text-xs text-muted-foreground">
+                      Line {issue.line}, column {issue.column}
+                    </p>
+                    <p className="text-amber-300">{issue.message}</p>
+                  </li>
+                ))}
+              </ol>
+            ) : mode === "Add" ? (
               kinds.map((k) => (
                 <Button
                   key={k}
@@ -284,13 +316,27 @@ export default function Client({ initial }: { initial: Sheet }) {
             ) : mode === "Hidden" ? (
               hidden.map((h) => (
                 <Button
-                  key={("identifier" in h ? "v" : "f") + h.id}
+                  key={
+                    ("value" in h ? "s" : "identifier" in h ? "v" : "f") + h.id
+                  }
                   variant="outline"
                   onClick={() =>
-                    edit("identifier" in h ? "Variable" : "Feature", h)
+                    edit(
+                      "value" in h
+                        ? "Statistic"
+                        : "identifier" in h
+                          ? "Variable"
+                          : "Feature",
+                      h,
+                    )
                   }
                 >
-                  {"identifier" in h ? "Variable" : "Feature"} · {h.name}
+                  {"value" in h
+                    ? "Statistic"
+                    : "identifier" in h
+                      ? "Variable"
+                      : "Feature"}{" "}
+                  · {h.name}
                 </Button>
               ))
             ) : mode === "Settings" ? (
@@ -313,14 +359,18 @@ export default function Client({ initial }: { initial: Sheet }) {
                 Continue
               </Button>
             ) : (
-              <form ref={editor} className="space-y-4" onSubmit={submit}
+              <form
+                ref={editor}
+                className="space-y-4"
+                onSubmit={submit}
                 onInput={(event) => {
                   if (event.target instanceof HTMLElement) {
                     event.target.removeAttribute("aria-invalid");
                     event.target.removeAttribute("aria-describedby");
                   }
                   setError("");
-                }}>
+                }}
+              >
                 {mode === "Edit" && kind && (
                   <Editor kind={kind} row={row} sections={sections} />
                 )}
@@ -340,10 +390,11 @@ export default function Client({ initial }: { initial: Sheet }) {
                     </Field>
                     <Field
                       label={
-                        "Value (0–" +
-                        maximum +
-                        (row.type === "PERCENTAGE" ? "%" : "") +
-                        ")"
+                        row.type === "PERCENTAGE"
+                          ? "Value (0–100%)"
+                          : row.hasMaximum
+                            ? "Value (0–" + row.maximum + ")"
+                            : "Value"
                       }
                     >
                       <Input
@@ -351,8 +402,14 @@ export default function Client({ initial }: { initial: Sheet }) {
                         name="value"
                         type="number"
                         step="any"
-                        min="0"
-                        defaultValue={row.value}
+                        min={row.hasMaximum ? 0 : undefined}
+                        defaultValue={
+                          row.type === "PERCENTAGE"
+                            ? row.maximum > 0
+                              ? (row.value / row.maximum) * 100
+                              : 0
+                            : row.value
+                        }
                       />
                     </Field>
                   </>
@@ -445,4 +502,3 @@ export default function Client({ initial }: { initial: Sheet }) {
     </div>
   );
 }
-

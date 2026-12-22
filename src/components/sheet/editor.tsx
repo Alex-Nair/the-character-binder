@@ -144,7 +144,7 @@ export function Editor({
               defaultValue={feat?.description}
             />
           </Field>
-          <Field label="Function code (stored only)">
+          <Field label="BinderScript">
             <textarea
               spellCheck={false}
               className={control + " font-mono"}
@@ -230,3 +230,4 @@ export function Editor({
     </>
   );
 }
+

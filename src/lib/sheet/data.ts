@@ -1,3 +1,4 @@
+import { evaluate } from "./runtime";
 import { and, eq, inArray } from "drizzle-orm";
 import type { getDb } from "@/db";
 import {
@@ -29,6 +30,7 @@ export async function readSheet(
   id: number,
   user: number,
   blueprint: boolean,
+  persist = false,
 ) {
   const [sheet] = await tx
     .select()
@@ -84,24 +86,95 @@ export async function readSheet(
     .select()
     .from(features)
     .where(inArray(features.sectionId, ids));
+  const result = await evaluate({
+    sheet: {
+      name: sheet.name,
+      system: sheet.system,
+      isBlueprint: sheet.isBlueprint,
+    },
+    categories: cats,
+    sections: groups,
+    features: feats,
+    attributes: [
+      ...stats.map((a) => ({
+        ...a,
+        stat: true,
+        hasMax: a.hasMaximum,
+        hidden: false,
+      })),
+      ...vars.map((a) => ({
+        ...a,
+        stat: false,
+        hasMax: a.hasMaximum,
+        value: 0,
+      })),
+    ],
+  });
+  const attrs = new Map(result.attributes.map((a) => [a.identifier, a]));
+  const rendered = new Map(result.features.map((f) => [f.id, f]));
+  if (persist && role !== "READER" && !result.errors.length) {
+    for (const stat of stats) {
+      const { value, assignedMax } = attrs.get(stat.identifier)!;
+      // A placeholder maximum must not erase saved resources during unrelated edits.
+      if (assignedMax && value !== stat.value)
+        await tx
+          .update(statistics)
+          .set({ value })
+          .where(eq(statistics.id, stat.id));
+    }
+  }
+  const reader = role === "READER";
   return {
     sheet,
     role,
     access: access.sort(order),
     Category: cats.sort(order),
     Section: groups.sort(order),
-    Statistic: stats.sort(order),
-    Variable: vars.filter((v) => role !== "READER" || !v.hidden).sort(order),
+    errors: reader ? [] : result.errors,
+    Statistic: stats
+      .map((s) => {
+        const a = attrs.get(s.identifier)!;
+        return {
+          ...s,
+          value: a.value,
+          maximum: a.max,
+          concealed: a.hidden,
+          displayName: a.name,
+        };
+      })
+      .filter((s) => !reader || !s.concealed)
+      .sort(order),
+    Variable: vars
+      .map((v) => {
+        const a = attrs.get(v.identifier)!;
+        return {
+          ...v,
+          calculated: a.value,
+          maximum: a.max,
+          concealed: a.hidden,
+          displayName: a.name,
+        };
+      })
+      .filter((v) => !reader || !v.concealed)
+      .sort(order),
     Feature: feats
-      .filter((f) => role !== "READER" || !f.hidden)
-      .map((f) =>
-        role === "READER"
-          ? {
-              ...f,
-              functionCode: "",
-            }
-          : f,
-      )
+      .map((f) => {
+        const view = rendered.get(f.id)!;
+        return {
+          ...f,
+          concealed: view.hidden,
+          displaySubtitle: view.subtitle,
+          displayDescription: view.description,
+          ...(reader
+            ? {
+                functionCode: "",
+                subtitle: view.subtitle,
+                description: view.description,
+              }
+            : {}),
+        };
+      })
+      .filter((f) => !reader || !f.concealed)
       .sort(order),
   };
 }

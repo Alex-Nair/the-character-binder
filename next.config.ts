@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  outputFileTracingIncludes: { "/*": ["./src/lib/binderscript/*.mjs"] },
   cacheComponents: true,
   partialPrefetching: true,
   reactCompiler: true,
@@ -16,3 +16,4 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
+

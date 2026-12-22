@@ -34,10 +34,14 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
-  Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
 import type { Sheet } from "@/lib/sheet/data";
-import { colours, maximum, clamp, type Kind } from "@/lib/sheet/options";
+import { colours, type Kind } from "@/lib/sheet/options";
 import type { Entry } from "./editor";
 
 const symbols = {
@@ -109,6 +113,7 @@ type Props = {
   ) => void;
 };
 function Slider({
+  maximum,
   value,
   colour,
   name,
@@ -116,6 +121,7 @@ function Slider({
   commit,
 }: {
   value: number;
+  maximum: number;
   colour: string;
   name: string;
   editable: boolean;
@@ -149,7 +155,8 @@ function Slider({
         background: `linear-gradient(to right, ${colour} ${fill}%, ${track} ${fill}%)`,
       }}
       min={0}
-      max={maximum}
+      max={Math.max(0, maximum)}
+      disabled={maximum <= 0}
       step={1}
       value={draft ?? Math.round(value)}
       onChange={(e) => setDraft(e.target.valueAsNumber)}
@@ -188,15 +195,18 @@ export function SectionCard({ data, section, edit, adjust, send }: Props) {
   }
   const title = (row: Entry) => (
     <span className="font-semibold">
-      <Icon name={row.icon} /> {row.name}
+      <Icon name={row.icon} />{" "}
+      {"displayName" in row ? row.displayName : row.name}
     </span>
   );
-  const stats = data.Statistic.filter((r) => r.sectionId === section.id);
+  const stats = data.Statistic.filter(
+    (r) => r.sectionId === section.id && !r.concealed,
+  );
   const vars = data.Variable.filter(
-    (r) => r.sectionId === section.id && !r.hidden,
+    (r) => r.sectionId === section.id && !r.concealed,
   );
   const feats = data.Feature.filter(
-    (r) => r.sectionId === section.id && !r.hidden,
+    (r) => r.sectionId === section.id && !r.concealed,
   );
   function attributes(
     list: ((typeof stats)[number] | (typeof vars)[number])[],
@@ -204,7 +214,8 @@ export function SectionCard({ data, section, edit, adjust, send }: Props) {
     return (
       <div className="grid grid-cols-1 gap-3 @sm:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4">
         {list.map((row) => {
-          const value = "value" in row ? clamp(row.value, maximum) : maximum;
+          const maximum = row.maximum;
+          const value = "value" in row ? row.value : row.calculated;
           const display =
             row.type === "PERCENTAGE"
               ? (maximum > 0 ? Math.ceil((value * 100) / maximum) : 0) + "%"
@@ -236,6 +247,7 @@ export function SectionCard({ data, section, edit, adjust, send }: Props) {
               </div>
               {row.bar && (
                 <Slider
+                  maximum={maximum}
                   key={value}
                   value={value}
                   name={row.name}
@@ -244,7 +256,9 @@ export function SectionCard({ data, section, edit, adjust, send }: Props) {
                   commit={(n) =>
                     send("value", "Statistic", row.id, {
                       mode: "Set",
-                      value: String(n),
+                      value: String(
+                        row.type === "PERCENTAGE" ? (n / maximum) * 100 : n,
+                      ),
                     })
                   }
                 />
@@ -282,12 +296,19 @@ export function SectionCard({ data, section, edit, adjust, send }: Props) {
                   />
                   <DialogContent className="max-h-[85dvh] overflow-y-auto wrap-anywhere sm:max-w-lg">
                     <DialogTitle className="pr-8">{title(f)}</DialogTitle>
-                    {f.subtitle && <p className="text-muted-foreground">{f.subtitle}</p>}
+                    {f.displaySubtitle && (
+                      <p className="text-muted-foreground">
+                        {f.displaySubtitle}
+                      </p>
+                    )}
                     <DialogDescription className="text-primary">
-                      {f.activationState.charAt(0) + f.activationState.slice(1).toLowerCase()}
+                      {f.activationState.charAt(0) +
+                        f.activationState.slice(1).toLowerCase()}
                     </DialogDescription>
-                    {f.description && (
-                      <p className="whitespace-pre-wrap">{f.description}</p>
+                    {f.displayDescription && (
+                      <p className="whitespace-pre-wrap">
+                        {f.displayDescription}
+                      </p>
                     )}
                   </DialogContent>
                 </Dialog>
@@ -316,11 +337,15 @@ export function SectionCard({ data, section, edit, adjust, send }: Props) {
                     />
                   )}
                 </div>
-                {f.subtitle && (
-                  <p className="text-sm text-muted-foreground">{f.subtitle}</p>
+                {f.displaySubtitle && (
+                  <p className="text-sm text-muted-foreground">
+                    {f.displaySubtitle}
+                  </p>
                 )}
-                {!f.hideDescription && f.description && (
-                  <p className="mt-3 whitespace-pre-wrap">{f.description}</p>
+                {!f.hideDescription && f.displayDescription && (
+                  <p className="mt-3 whitespace-pre-wrap">
+                    {f.displayDescription}
+                  </p>
                 )}
               </>,
             ),

@@ -11,9 +11,14 @@ async function userId() {
   if (!session) redirect("/login");
   return Number(session.user.id);
 }
-async function requireCharacter(tx: Tx, id: number, user: number) {
+async function requireCharacter(
+  tx: Tx,
+  id: number,
+  user: number,
+  persist = false,
+) {
   if (!Number.isSafeInteger(id) || id < 1) redirect("/characters");
-  const data = await readSheet(tx, id, user, false);
+  const data = await readSheet(tx, id, user, false, persist);
   if (!data) redirect("/characters");
   return data;
 }
@@ -30,7 +35,7 @@ export async function saveCharacter(id: number, form: FormData) {
       const data = await requireCharacter(tx, id, user);
       const created = await mutate(tx, data, form);
       if (form.get("action") === "destroy") return null;
-      return { data: await requireCharacter(tx, id, user), created };
+      return { data: await requireCharacter(tx, id, user, true), created };
     });
     revalidatePath("/characters");
     if (!result) redirect("/characters");

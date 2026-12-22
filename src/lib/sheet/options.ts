@@ -77,7 +77,7 @@ for (const [name, hue] of Object.entries({
       "hsl(" + hue + " " + (name === "Brown" ? 40 : 78) + "% " + l + "%)";
   }
 }
-export const maximum = 100;
+
 export function clamp(value: number, max: number) {
   return Math.min(max, Math.max(0, value));
 }
@@ -89,3 +89,4 @@ export function identifier(name: string) {
     .replace(/[^a-z0-9_]/g, "")
     .replace(/^(?=\d)/, "_");
 }
+

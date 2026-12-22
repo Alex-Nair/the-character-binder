@@ -10,7 +10,7 @@ import {
   features,
 } from "@/db/schema";
 import type { Sheet, Tx } from "./data";
-import { kinds, states, icons, colours, maximum, clamp } from "./options";
+import { kinds, states, icons, colours, clamp } from "./options";
 
 export class Validation extends Error {
   constructor(
@@ -121,15 +121,27 @@ export async function mutate(tx: Tx, data: Sheet, form: FormData) {
     return;
   }
   if (action === "value" && kind === "Statistic" && row && "value" in row) {
-    const input = number("value");
+    const maximum = row.hasMaximum ? row.maximum : Infinity;
+    const entered = number("value");
+    if (
+      row.type === "PERCENTAGE" &&
+      (entered < 0 || entered > 100 || maximum <= 0)
+    )
+      throw new Validation(
+        "Percentage must be between 0 and 100 with a positive maximum.",
+        "value",
+      );
+    const input =
+      row.type === "PERCENTAGE" ? (entered / 100) * maximum : entered;
     const mode = choice("mode", ["Set", "Add", "Subtract"] as const);
-    if (input < 0 || (mode === "Set" && input > maximum))
+    if (row.hasMaximum && (input < 0 || (mode === "Set" && input > maximum)))
       throw new Validation("Enter a value within range.", "value");
     const value =
       mode === "Set" ? input : row.value + (mode === "Add" ? input : -input);
+    if (!Number.isFinite(value)) throw new Validation("Enter a finite value.");
     await tx
       .update(statistics)
-      .set({ value: clamp(value, maximum) })
+      .set({ value: row.hasMaximum ? clamp(value, maximum) : value })
       .where(eq(statistics.id, row.id));
     return;
   }
@@ -249,7 +261,7 @@ export async function mutate(tx: Tx, data: Sheet, form: FormData) {
   if (kind === "Statistic") {
     if (id)
       await tx.update(statistics).set(fields).where(eq(statistics.id, id));
-    else await tx.insert(statistics).values({ ...fields, value: maximum });
+    else await tx.insert(statistics).values({ ...fields, value: 0 });
   } else {
     if (id)
       await tx
