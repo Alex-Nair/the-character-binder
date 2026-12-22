@@ -9,7 +9,10 @@ function endOf(source, start) {
     const c = source[i];
     if (c === "\n" || c === "\r") return -1;
     if (quote) {
-      if (c === "\\") i++;
+      if (c === "\\") {
+        if (source[i + 1] === "\n" || source[i + 1] === "\r") return -1;
+        i++;
+      }
       else if (c === quote) quote = "";
     } else if (c === "'" || c === '"') quote = c;
     else if (c === "{") depth++;
@@ -21,9 +24,12 @@ export function interpolate(r, input, errors) {
   r.inline = true;
   r.scopes = [new Map()];
   let output = 0;
+  const outputLimit = 131072;
+  const exhausted = () =>
+    errors.length >= 50 || r.total > 60000 || output > outputLimit;
   function render(source, label) {
+    if (exhausted()) return source;
     if (!source?.includes("{")) return source;
-    if (errors.length >= 50 || r.total > 60000) return source;
     let text = "",
       line = 1,
       start = 0;
@@ -49,13 +55,12 @@ export function interpolate(r, input, errors) {
         r.steps = 0;
         const value = r.display(r.eval(parse(source.slice(i + 1, end), true)));
         output += value.length;
-        if (output > 131072) throw new Fault("Interpolation output limit");
+        if (output > outputLimit) throw new Fault("Interpolation output limit");
         text += value;
       } catch (e) {
         const d = diagnostic(label, e);
         errors.push({ ...d, line, column: i - start + d.column + 1 });
-        if (errors.length >= 50 || r.total > 60000 || output > 131072)
-          return source;
+        if (exhausted()) return source;
         if (end < 0) return text + source.slice(i);
         text += source.slice(i, end + 1);
       }
@@ -77,5 +82,14 @@ export function interpolate(r, input, errors) {
       description: render(f.description, f.name + " · description"),
     };
   });
-  return { attributes, features, errors };
+  const events = (input.events ?? []).map(event => {
+    r.feature = event;
+    return {
+      ...event,
+      subtitle: render(event.subtitle, event.name + " · subtitle"),
+      description: render(event.description, event.name + " · description"),
+    };
+  });
+  return { attributes, features, events, errors };
 }
+

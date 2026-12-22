@@ -3,6 +3,7 @@ import { Fault } from "./lexer.mjs";
 import { parse } from "./parser.mjs";
 export class Runtime {
   constructor(attributes = []) {
+    this.messages = [];
     this.builtins = builtins(this);
     this.attrs = new Map(
       attributes.map((a) => [
@@ -101,6 +102,14 @@ export class Runtime {
     if (n.op === "index") {
       const v = this.eval(n.base),
         k = this.eval(n.key);
+      if (typeof v === "string" && Number.isSafeInteger(k)) {
+        const char = Array.from(v).at(k);
+        if (char === undefined) this.fail("Invalid index");
+        return {
+          get: () => char,
+          set: () => this.fail("Strings are immutable"),
+        };
+      }
       if (v instanceof Map && typeof k === "string") {
         return {
           get: () => (v.has(k) ? v.get(k) : this.fail("Missing key")),
@@ -130,12 +139,20 @@ export class Runtime {
       const key = n.op === "id" ? n.s : n.base.s;
       const attr = this.attrs.get(key);
       if (attr) {
-        const field = n.key ?? (writing && attr.stat ? "max" : "value");
+        const field =
+          n.key ?? (writing && attr.stat && !this.event ? "max" : "value");
         if (!["name", "value", "max", "hidden", "hasMax"].includes(field))
           this.fail("Unknown attribute property");
         return {
           get: () => (field === "name" ? key : attr[field]),
           set: (v) => {
+            if (this.event) {
+              if (!attr.stat || field !== "value")
+                this.fail("Events can only change statistic values");
+              attr.value = this.num(v);
+              attr.changed = true;
+              return;
+            }
             if (field === "hidden") {
               attr.hidden = this.bool(v);
               return;
@@ -168,6 +185,21 @@ export class Runtime {
   }
   expression(n) {
     switch (n.op) {
+      case "slice": {
+        const value = this.eval(n.base);
+        const items = typeof value === "string" ? Array.from(value) : value;
+        if (!Array.isArray(items)) this.fail("Expected text or a list");
+        const bound = (node) => {
+          if (!node) return undefined;
+          const index = this.eval(node);
+          if (!Number.isSafeInteger(index))
+            this.fail("Slice indices must be integers");
+          return index;
+        };
+        this.tick(Math.ceil(items.length / 32));
+        const sliced = items.slice(bound(n.start), bound(n.end));
+        return typeof value === "string" ? sliced.join("") : sliced;
+      }
       case "list":
       case "dict": {
         if (n.args.length > 512) this.fail("Collection limit");
@@ -318,6 +350,13 @@ export class Runtime {
         n.args.map((a) => this.eval(a)),
       );
     const key = n.base.s;
+    if (
+      this.event &&
+      key === "roll" &&
+      n.args.length === 1 &&
+      containsDice(n.args[0])
+    )
+      return this.roll(n.args[0]);
     if (n.base.op === "id" && this.builtins.has(key))
       return this.builtins.get(key)(...n.args.map((a) => this.eval(a)));
     const fn = this.functions.get(key);
@@ -346,4 +385,13 @@ export class Runtime {
     if (this.block(parse(source), false))
       this.fail("Unexpected control statement");
   }
+}
+
+function containsDice(node) {
+  return (
+    node.op === "dice" ||
+    (node.op === "binary" &&
+      (containsDice(node.left) || containsDice(node.right))) ||
+    (node.op === "unary" && containsDice(node.arg))
+  );
 }

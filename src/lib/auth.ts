@@ -5,8 +5,7 @@ import { getDb } from "@/db";
 import { accounts, sessions, users, verifications } from "@/db/schema";
 import { hashPassword, verifyPassword } from "./password";
 
-async function createAuth() {
-  const db = await getDb();
+export async function createAuth(db: Awaited<ReturnType<typeof getDb>>) {
   return betterAuth({
     database: drizzleAdapter(db, {
       provider: "sqlite",
@@ -20,14 +19,16 @@ async function createAuth() {
       autoSignIn: true,
       password: { hash: hashPassword, verify: verifyPassword },
     },
-    session: {
-      cookieCache: { enabled: true, strategy: "jwt", maxAge: 300 },
-    },
+    // Session reads always check SQLite, including after account changes.
+    session: { disableSessionRefresh: true },
     plugins: [nextCookies()],
   });
 }
 
 let auth: ReturnType<typeof createAuth> | undefined;
 export function getAuth() {
-  return auth ??= createAuth();
+  return auth ??= getDb().then(createAuth).catch(error => {
+    auth = undefined;
+    throw error;
+  });
 }

@@ -55,6 +55,34 @@ export function builtins(r) {
         ? v.includes(text(x))
         : list(v).includes(x),
   );
+  add(
+    "isnumeric",
+    1,
+    (value) =>
+      typeof value === "number" ||
+      (typeof value === "string" &&
+        /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim()) &&
+        Number.isFinite(Number(value))),
+  );
+  add(
+    "log",
+    1,
+    (value) => {
+      if (r.messages.length < 100) {
+        const message = r.str(value);
+        r.messages.push({
+          log: true,
+          name: r.feature?.name ?? "Script",
+          line: r.at.line,
+          column: r.at.column,
+          message:
+            message.length > 1024 ? message.slice(0, 1024) + "…" : message,
+        });
+      }
+      return null;
+    },
+    true,
+  );
   add("split", 2, (v, k) => bounded(text(v).split(text(k), 513)));
   function join(v, sep) {
     text(sep);

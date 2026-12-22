@@ -8,7 +8,7 @@ test("hidden calculations run for readers, no reader writes, no persisted failur
   try {
     const db = drizzle({ client });
     await client.executeMultiple(`
-create table sheets(id,owner_id,name,image,system,is_blueprint,created_at,updated_at);
+create table sheets(id,owner_id,name,image,system,is_blueprint,created_at,updated_at,revision);
 create table users(id,username);
 create table sheet_access(sheet_id,user_id,write_access);
 create table categories(id,sheet_id,name,icon,sort_order);
@@ -16,7 +16,7 @@ create table sections(id,category_id,name,icon,sort_order,colour);
 create table statistics(id,section_id,name,identifier,icon,colour,sort_order,has_maximum,type,bar,value);
 create table variables(id,section_id,name,identifier,icon,colour,sort_order,has_maximum,type,bar,hidden);
 create table features(id,section_id,name,icon,colour,sort_order,activation_state,subtitle,description,function_code,execution_order,hidden,hide_description);
-insert into sheets values(1,1,'Test','','Test',0,0,0);
+insert into sheets values(1,1,'Test','','Test',0,0,0,0);
 insert into sheet_access values(1,2,0);
 insert into categories values(1,1,'Main','',0);
 insert into sections values(1,1,'Base','',0,'White');

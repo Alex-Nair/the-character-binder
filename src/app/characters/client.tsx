@@ -145,7 +145,7 @@ export default function CharactersClient({ owned, shared }: Lists) {
       <Button className="fixed right-6 bottom-6 z-10 h-12 px-5 shadow-lg" onClick={() => setOpen(true)}>
         <Plus /> New Character
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={(shown, details) => { if (shown || details.reason === "close-press") setOpen(shown); }}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto">
           <DialogTitle>New Character</DialogTitle>
           <DialogDescription>Choose a name and the system you’re playing.</DialogDescription>
@@ -155,4 +155,5 @@ export default function CharactersClient({ owned, shared }: Lists) {
     </div>
   );
 }
+
 

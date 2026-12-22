@@ -9,6 +9,7 @@ import {
   sections,
   statistics,
   variables,
+  events,
   features,
 } from "@/db/schema";
 export type Tx = Parameters<
@@ -31,6 +32,17 @@ export async function readSheet(
   user: number,
   blueprint: boolean,
   persist = false,
+) {
+  const state = await snapshot(tx, id, user, blueprint);
+  if (!state) return null;
+  return renderSheet(state, persist ? tx : undefined);
+}
+
+export async function snapshot(
+  tx: Tx,
+  id: number,
+  user: number,
+  blueprint: boolean,
 ) {
   const [sheet] = await tx
     .select()
@@ -86,7 +98,19 @@ export async function readSheet(
     .select()
     .from(features)
     .where(inArray(features.sectionId, ids));
+  const actions = tx.query.events
+    ? await tx.select().from(events).where(inArray(events.sectionId, ids))
+    : [];
+  return { sheet, role, access, cats, groups, stats, vars, feats, actions };
+}
+export async function renderSheet(
+  state: NonNullable<Awaited<ReturnType<typeof snapshot>>>,
+  tx?: Tx,
+) {
+  const { sheet, role, access, cats, groups, stats, vars, feats, actions } =
+    state;
   const result = await evaluate({
+    events: actions,
     sheet: {
       name: sheet.name,
       system: sheet.system,
@@ -112,7 +136,7 @@ export async function readSheet(
   });
   const attrs = new Map(result.attributes.map((a) => [a.identifier, a]));
   const rendered = new Map(result.features.map((f) => [f.id, f]));
-  if (persist && role !== "READER" && !result.errors.length) {
+  if (tx && role !== "READER" && !result.errors.length) {
     for (const stat of stats) {
       const { value, assignedMax } = attrs.get(stat.identifier)!;
       // A placeholder maximum must not erase saved resources during unrelated edits.
@@ -123,6 +147,7 @@ export async function readSheet(
           .where(eq(statistics.id, stat.id));
     }
   }
+  const renderedEvents = new Map(result.events.map((e) => [e.id, e]));
   const reader = role === "READER";
   return {
     sheet,
@@ -131,6 +156,11 @@ export async function readSheet(
     Category: cats.sort(order),
     Section: groups.sort(order),
     errors: reader ? [] : result.errors,
+    messages: reader
+      ? []
+      : "messages" in result
+        ? result.messages
+        : result.errors,
     Statistic: stats
       .map((s) => {
         const a = attrs.get(s.identifier)!;
@@ -156,6 +186,25 @@ export async function readSheet(
         };
       })
       .filter((v) => !reader || !v.concealed)
+      .sort(order),
+    Event: actions
+      .filter((e) => !reader || !e.hidden)
+      .map((e) => {
+        const view = renderedEvents.get(e.id)!;
+        return {
+          ...e,
+          concealed: e.hidden,
+          displaySubtitle: view.subtitle,
+          displayDescription: view.description,
+          ...(reader
+            ? {
+                functionCode: "",
+                subtitle: view.subtitle,
+                description: view.description,
+              }
+            : {}),
+        };
+      })
       .sort(order),
     Feature: feats
       .map((f) => {

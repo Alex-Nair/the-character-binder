@@ -8,7 +8,6 @@ export const getSession = cache(async function getSession() {
   const auth = await getAuth();
   return auth.api.getSession({
     headers: requestHeaders,
-    query: { disableCookieCache: true, disableRefresh: true },
   });
 });
 

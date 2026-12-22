@@ -81,6 +81,7 @@ export function parse(source, inline = false) {
             ),
           at,
         };
+      else if (/^\d+[dD]\d+$/.test(s)) node = { op: "dice", s, at };
       else if (/^[.\d]/.test(s) && s !== ".")
         node = { op: "literal", value: Number(s), at };
       else if (["true", "false", "null"].includes(s))
@@ -95,7 +96,11 @@ export function parse(source, inline = false) {
         const op = peek();
         if (take(".")) node = { op: "field", base: node, key: name(), at };
         else if (take("[")) {
-          node = { op: "index", base: node, key: expr(), at };
+          const start = peek() === ":" ? null : expr();
+          if (take(":")) {
+            const end = peek() === "]" ? null : expr();
+            node = { op: "slice", base: node, start, end, at };
+          } else node = { op: "index", base: node, key: start, at };
           need("]");
         } else if (take("("))
           node = { op: "call", base: node, args: list(")", () => expr()), at };

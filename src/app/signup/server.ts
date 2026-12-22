@@ -3,6 +3,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getAuth } from "@/lib/auth";
+import { allowAttempt, retryMessage } from "@/lib/auth-limit";
 import { newPasswordError } from "@/lib/password";
 import { findUser } from "@/lib/users";
 
@@ -41,6 +42,7 @@ export async function validateSignup(data: FormData) {
     return Object.keys(errors).length > 0;
   }
 
+  if (!allowAttempt("signup", email)) return { email: retryMessage };
   if (await checkDuplicates()) return errors;
   const auth = await getAuth();
   try {

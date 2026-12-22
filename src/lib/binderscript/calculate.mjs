@@ -17,5 +17,7 @@ export function calculate(input) {
     if (!a.stat || !a.hasMax) continue;
     a.value = Math.min(a.max, Math.max(0, a.value));
   }
-  return interpolate(r, input, errors);
+  const count = errors.length;
+  const result = interpolate(r, input, errors);
+  return { ...result, messages: [...r.messages, ...errors.slice(count)] };
 }

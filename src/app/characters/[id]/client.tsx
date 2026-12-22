@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Icon, SectionCard, PencilButton } from "@/components/sheet/cards";
+import { EventInputs } from "@/components/sheet/event-inputs";
 import { Metadata } from "@/components/sheet/metadata";
 import {
   Editor,
@@ -22,6 +23,8 @@ import {
 } from "@/components/sheet/editor";
 import { kinds, type Kind } from "@/lib/sheet/options";
 import type { Sheet } from "@/lib/sheet/data";
+import { original } from "@/lib/sheet/version";
+import { useSheetSync } from "./use-sheet-sync";
 import { saveCharacter } from "./server";
 
 type Mode =
@@ -33,9 +36,11 @@ type Mode =
   | "Edit"
   | "Delete"
   | "Value"
+  | "Execute"
+  | "EventError"
   | "Errors"
   | "Hidden";
-type Modal = { mode: Mode; kind?: Kind; row?: Entry };
+type Modal = { openedAt?: number; mode: Mode; kind?: Kind; row?: Entry };
 
 export default function Client({ initial }: { initial: Sheet }) {
   const [data, setData] = useState(initial);
@@ -45,6 +50,7 @@ export default function Client({ initial }: { initial: Sheet }) {
   const [selected, select] = useState(initial.Category[0]?.id ?? 0);
   const [modal, setModal] = useState<Modal | null>(null);
   const [error, setError] = useState("");
+  const [eventLogs, setEventLogs] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [revision, refresh] = useState(0);
   if (previous !== initial) {
@@ -52,15 +58,19 @@ export default function Client({ initial }: { initial: Sheet }) {
     setData(initial);
   }
   const { sheet, role } = data;
+  const delayed = useSheetSync(data, setData, setModal);
   const write = role !== "READER";
   const category = data.Category.find((c) => c.id === selected);
   const sections = data.Section.filter((s) => s.categoryId === selected);
-  const hidden = [...data.Statistic, ...data.Variable, ...data.Feature].filter(
-    (r) => r.concealed && sections.some((s) => s.id === r.sectionId),
-  );
+  const hidden = [
+    ...data.Statistic,
+    ...data.Variable,
+    ...data.Feature,
+    ...data.Event,
+  ].filter((r) => r.concealed && sections.some((s) => s.id === r.sectionId));
   const { mode, kind, row } = modal ?? {};
   function open(next: Modal | null) {
-    setModal(next);
+    setModal(next ? { openedAt: sheet.revision, ...next } : null);
     setError("");
   }
   function edit(kind: Kind, row: Entry) {
@@ -81,10 +91,45 @@ export default function Client({ initial }: { initial: Sheet }) {
   }, [category?.id, category?.sortOrder, category?.name]);
   async function save(form: FormData, dialog = false) {
     if (dialog) setBusy(true);
+    if (mode === "Execute") setEventLogs([]);
     setError("");
     try {
-      const result = await saveCharacter(sheet.id, form);
-      if ("error" in result) {
+      const action = form.get("action");
+      const base =
+        dialog && (action === "destroy" || action === "delete")
+          ? String(modal?.openedAt ?? sheet.revision)
+          : original(data, form, dialog ? row : undefined);
+      if (!form.has("original")) form.set("original", base);
+      let result = await saveCharacter(sheet.id, form);
+      while (result.error !== undefined && result.data) {
+        const latest = result.data;
+        setData((current) =>
+          current.sheet.revision > latest.sheet.revision ? current : latest,
+        );
+        if (
+          typeof action !== "string" ||
+          !["save", "metadata", "value", "toggle"].includes(action)
+        )
+          break;
+        const version = original(latest, form);
+        if (action !== "metadata" && version === "missing") {
+          setError("This element was deleted. Your changes were not saved.");
+          return;
+        }
+        if (
+          !window.confirm(
+            "Another user has already changed this element. Continue edit?\n\nSaving your draft will overwrite their changes to this element.",
+          )
+        )
+          return;
+        // Retry only against the version just confirmed. A further edit
+        // during the prompt needs its own confirmation.
+        form.set("original", version);
+        result = await saveCharacter(sheet.id, form);
+      }
+      if (mode === "Execute") setEventLogs(result.logs);
+      if (result.error !== undefined) {
+        if (mode === "Execute") setModal({ mode: "EventError", kind, row });
         setError(result.error);
         const input = editor.current?.elements.namedItem(result.field);
         if (dialog && input instanceof HTMLElement) {
@@ -94,14 +139,20 @@ export default function Client({ initial }: { initial: Sheet }) {
         }
         return;
       }
-      setData(result.data);
+      const saved = result.data;
+      setData((current) =>
+        current.sheet.revision > saved.sheet.revision ? current : saved,
+      );
       if (result.created) select(result.created);
       if (dialog) {
-        if (mode === "Share") refresh((n) => n + 1);
+        if (mode === "Execute" && result.logs.length)
+          open({ mode: "EventError", kind, row });
+        else if (mode === "Share") refresh((n) => n + 1);
         else open(null);
       }
     } catch (e) {
       unstable_rethrow(e);
+      if (mode === "Execute") setModal({ mode: "EventError", kind, row });
       setError("Unable to save this change. Please try again.");
     } finally {
       if (dialog) setBusy(false);
@@ -141,25 +192,31 @@ export default function Client({ initial }: { initial: Sheet }) {
         ? row?.name
         : null;
   const title =
-    mode === "Errors"
-      ? "BinderScript errors"
-      : mode === "Edit"
-        ? (row ? "Edit " : "New ") + kind
-        : mode === "Value"
-          ? row?.name
-          : mode === "Delete"
-            ? "Delete " + kind + "?"
-            : mode === "Warning"
-              ? "Delete this character?"
-              : mode === "Destroy"
-                ? "Confirm character deletion"
-                : mode === "Share"
-                  ? "Manage access"
-                  : mode === "Hidden"
-                    ? "Hidden entries"
-                    : mode === "Add"
-                      ? "Add to sheet"
-                      : "Character settings";
+    mode === "Execute"
+      ? "Execute " + row?.name
+      : mode === "EventError"
+        ? error
+          ? "Event failed"
+          : "Event result"
+        : mode === "Errors"
+          ? "BinderScript messages"
+          : mode === "Edit"
+            ? (row ? "Edit " : "New ") + kind
+            : mode === "Value"
+              ? row?.name
+              : mode === "Delete"
+                ? "Delete " + kind + "?"
+                : mode === "Warning"
+                  ? "Delete this character?"
+                  : mode === "Destroy"
+                    ? "Confirm character deletion"
+                    : mode === "Share"
+                      ? "Manage access"
+                      : mode === "Hidden"
+                        ? "Hidden entries"
+                        : mode === "Add"
+                          ? "Add to sheet"
+                          : "Character settings";
   return (
     <div className="min-w-0 px-4 pt-4 pb-28 sm:px-8">
       <header className="relative flex min-h-10 items-center justify-center px-12">
@@ -206,6 +263,11 @@ export default function Client({ initial }: { initial: Sheet }) {
       <h2 className="mb-4 text-center text-xl font-semibold wrap-anywhere">
         <Icon name={category?.icon ?? ""} /> {category?.name ?? "Metadata"}
       </h2>
+      {delayed && (
+        <p role="status" className="text-center text-amber-300">
+          Live updates delayed. Retrying…
+        </p>
+      )}
       {error && !modal && (
         <p role="alert" className="text-center text-destructive">
           {error}
@@ -220,6 +282,7 @@ export default function Client({ initial }: { initial: Sheet }) {
           )}
           {sections.map((section) => (
             <SectionCard
+              execute={(row) => open({ mode: "Execute", kind: "Event", row })}
               key={section.id}
               {...{ section, data, edit, send }}
               adjust={(row) => open({ mode: "Value", kind: "Statistic", row })}
@@ -231,14 +294,14 @@ export default function Client({ initial }: { initial: Sheet }) {
       )}
       {write && (
         <div className="fixed right-5 bottom-5 z-10 flex items-center gap-3 rounded-full border bg-card p-2 shadow-xl">
-          {!!data.errors.length && (
+          {!!data.messages.length && (
             <Button
               variant="ghost"
               className="text-amber-300"
-              aria-label="BinderScript errors"
+              aria-label="BinderScript messages"
               onClick={() => open({ mode: "Errors" })}
             >
-              <CircleAlert /> {data.errors.length}
+              <CircleAlert /> {data.messages.length}
             </Button>
           )}
           {!!hidden.length && (
@@ -266,12 +329,17 @@ export default function Client({ initial }: { initial: Sheet }) {
         </div>
       )}
       <Dialog
-        open={!!modal}
-        onOpenChange={(v) => {
+        open={!!modal && write}
+        onOpenChange={(v, details) => {
+          if (
+            (mode === "Edit" || mode === "Execute") &&
+            details.reason !== "close-press"
+          )
+            return;
           if (!v && !busy) open(null);
         }}
       >
-        {modal && (
+        {modal && write && (
           <DialogContent
             key={mode + String(kind) + revision}
             showCloseButton={!busy}
@@ -287,15 +355,48 @@ export default function Client({ initial }: { initial: Sheet }) {
                   " and everything inside it. This cannot be undone."
                 : sheet.name}
             </DialogDescription>
-            {mode === "Errors" ? (
+            {mode === "EventError" ? (
+              <>
+                {eventLogs.map((message, i) => (
+                  <p
+                    key={i}
+                    className="whitespace-pre-wrap wrap-anywhere text-white"
+                  >
+                    {message}
+                  </p>
+                ))}
+                {error ? (
+                  <>
+                    <p role="alert" className="text-destructive">
+                      {error}
+                    </p>
+                    <Button
+                      onClick={() => open({ mode: "Execute", kind, row })}
+                    >
+                      Try again
+                    </Button>
+                  </>
+                ) : (
+                  <Button onClick={() => open(null)}>Done</Button>
+                )}
+              </>
+            ) : mode === "Errors" ? (
               <ol className="divide-y wrap-anywhere">
-                {data.errors.map((issue, index) => (
+                {data.messages.map((issue, index) => (
                   <li key={index} className="space-y-1 py-3">
                     <strong>{issue.name}</strong>
                     <p className="text-xs text-muted-foreground">
                       Line {issue.line}, column {issue.column}
                     </p>
-                    <p className="text-amber-300">{issue.message}</p>
+                    <p
+                      className={
+                        "log" in issue && issue.log
+                          ? "whitespace-pre-wrap text-white"
+                          : "text-amber-300"
+                      }
+                    >
+                      {issue.message}
+                    </p>
                   </li>
                 ))}
               </ol>
@@ -317,7 +418,13 @@ export default function Client({ initial }: { initial: Sheet }) {
               hidden.map((h) => (
                 <Button
                   key={
-                    ("value" in h ? "s" : "identifier" in h ? "v" : "f") + h.id
+                    ("value" in h
+                      ? "s"
+                      : "identifier" in h
+                        ? "v"
+                        : "activationState" in h
+                          ? "f"
+                          : "e") + h.id
                   }
                   variant="outline"
                   onClick={() =>
@@ -326,7 +433,9 @@ export default function Client({ initial }: { initial: Sheet }) {
                         ? "Statistic"
                         : "identifier" in h
                           ? "Variable"
-                          : "Feature",
+                          : "activationState" in h
+                            ? "Feature"
+                            : "Event",
                       h,
                     )
                   }
@@ -335,7 +444,9 @@ export default function Client({ initial }: { initial: Sheet }) {
                     ? "Statistic"
                     : "identifier" in h
                       ? "Variable"
-                      : "Feature"}{" "}
+                      : "activationState" in h
+                        ? "Feature"
+                        : "Event"}{" "}
                   · {h.name}
                 </Button>
               ))
@@ -371,6 +482,9 @@ export default function Client({ initial }: { initial: Sheet }) {
                   setError("");
                 }}
               >
+                {mode === "Execute" && row && "functionCode" in row && (
+                  <EventInputs source={row.functionCode} />
+                )}
                 {mode === "Edit" && kind && (
                   <Editor kind={kind} row={row} sections={sections} />
                 )}
@@ -458,6 +572,16 @@ export default function Client({ initial }: { initial: Sheet }) {
                     {error}
                   </p>
                 )}
+                {mode === "Edit" && kind === "Event" && row && (
+                  <Button
+                    type="button"
+                    disabled={busy}
+                    variant="outline"
+                    onClick={() => open({ mode: "Execute", kind, row })}
+                  >
+                    Execute saved event
+                  </Button>
+                )}
                 <DialogFooter>
                   {mode === "Edit" && row && (
                     <Button
@@ -480,6 +604,11 @@ export default function Client({ initial }: { initial: Sheet }) {
                   </Button>
                   <Button
                     disabled={busy}
+                    className={
+                      mode === "Execute"
+                        ? "bg-emerald-400 text-emerald-950 hover:bg-emerald-300"
+                        : undefined
+                    }
                     variant={deleting ? "destructive" : "default"}
                     type="submit"
                   >
@@ -487,11 +616,13 @@ export default function Client({ initial }: { initial: Sheet }) {
                       ? "Saving…"
                       : deleting
                         ? "Delete"
-                        : mode === "Share"
-                          ? "Add or update"
-                          : mode === "Edit" && !row
-                            ? "Create"
-                            : "Save"}
+                        : mode === "Execute"
+                          ? "Execute"
+                          : mode === "Share"
+                            ? "Add or update"
+                            : mode === "Edit" && !row
+                              ? "Create"
+                              : "Save"}
                   </Button>
                 </DialogFooter>
               </form>

@@ -41,3 +41,11 @@ test("read only, ordered errors and fallback", async () => {
 });
 test("multiline expressions are refused", async () =>
   assert.equal((await run("{power\n+1}")).errors.length, 1));
+test("escaped line breaks still end inline expressions", async () => {
+  for (const newline of ["\n", "\r"]) {
+    const source = '{"a\\' + newline + 'b"} {power}';
+    const out = await run(source);
+    assert.equal(out.errors[0].message, "Expected } on the same line");
+    assert.equal(out.features[0].description, source);
+  }
+});

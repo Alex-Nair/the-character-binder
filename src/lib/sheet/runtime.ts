@@ -16,6 +16,8 @@ export async function evaluate(input: Input) {
       ],
       attributes: input.attributes.map((a) => ({ ...a, max: 0 })),
       features: input.features,
+      events: input.events,
     };
   }
 }
+

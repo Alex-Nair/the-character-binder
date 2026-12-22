@@ -3,45 +3,60 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/db";
 import { getSession } from "@/lib/account";
-import { readSheet, type Tx } from "@/lib/sheet/data";
-import { mutate, Validation } from "@/lib/sheet/mutate";
+import { snapshot, renderSheet } from "@/lib/sheet/data";
+import { Validation } from "@/lib/sheet/mutate";
+import { checkRevision, writeCharacter } from "@/lib/sheet/sync";
 
-async function userId() {
+async function userId(id: number) {
   const session = await getSession();
   if (!session) redirect("/login");
+  if (!Number.isSafeInteger(id) || id < 1) redirect("/characters");
   return Number(session.user.id);
 }
-async function requireCharacter(
-  tx: Tx,
-  id: number,
-  user: number,
-  persist = false,
-) {
-  if (!Number.isSafeInteger(id) || id < 1) redirect("/characters");
-  const data = await readSheet(tx, id, user, false, persist);
-  if (!data) redirect("/characters");
-  return data;
+async function load(id: number, user: number) {
+  const db = await getDb();
+  const state = await db.transaction((tx) => snapshot(tx, id, user, false), {
+    behavior: "deferred",
+  });
+  if (!state) redirect("/characters");
+  return renderSheet(state);
 }
 export async function loadCharacter(id: number) {
-  const user = await userId();
-  return (await getDb()).transaction((tx) => requireCharacter(tx, id, user));
+  return load(id, await userId(id));
+}
+export async function pollCharacter(
+  id: number,
+  revision: number,
+  role: string,
+) {
+  const user = await userId(id);
+  const current = await checkRevision(await getDb(), id, user);
+  if (!current) redirect("/characters");
+  if (current.revision === revision && current.role === role) return null;
+  return load(id, user);
 }
 export async function saveCharacter(id: number, form: FormData) {
-  const user = await userId();
+  const user = await userId(id);
+  const logs: string[] = [];
   try {
-    const result = await (
-      await getDb()
-    ).transaction(async (tx) => {
-      const data = await requireCharacter(tx, id, user);
-      const created = await mutate(tx, data, form);
-      if (form.get("action") === "destroy") return null;
-      return { data: await requireCharacter(tx, id, user, true), created };
-    });
+    const result = await writeCharacter(await getDb(), id, user, form, logs);
+    if (!result) {
+      revalidatePath("/characters");
+      redirect("/characters");
+    }
+    if (result.conflict)
+      return {
+        error:
+          "Another user changed this item. Your changes weren’t saved. Review the latest version before trying again.",
+        field: "",
+        data: result.data,
+        logs,
+      };
     revalidatePath("/characters");
-    if (!result) redirect("/characters");
-    return result;
+    return { ...result, logs };
   } catch (e) {
-    if (e instanceof Validation) return { error: e.message, field: e.field };
+    if (e instanceof Validation)
+      return { error: e.message, field: e.field, logs };
     throw e;
   }
 }

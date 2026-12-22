@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { APIError } from "better-auth/api";
 import { getAuth } from "@/lib/auth";
+import { allowAttempt, retryMessage } from "@/lib/auth-limit";
 import { hashPassword, passwordFits } from "@/lib/password";
 import { findUser } from "@/lib/users";
 
@@ -22,6 +23,7 @@ export async function validateLogin(data: FormData) {
   const invalid = { username: "Invalid input credentials." };
   if (!passwordFits(password)) return invalid;
   const user = await findUser(identifier.includes("@") ? "email" : "username", identifier);
+  if (!allowAttempt("login", user?.email ?? identifier)) return { username: retryMessage };
   // Run the same bcrypt work for unknown users without selecting a fallback account.
   if (!user) {
     await hashPassword(password);

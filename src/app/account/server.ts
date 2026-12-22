@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { getDb } from "@/db";
 import { accounts, sessions, users } from "@/db/schema";
 import { getSession } from "@/lib/account";
+import { allowAttempt, retryMessage } from "@/lib/auth-limit";
 import { emailPattern } from "@/lib/email";
 import { logout } from "@/lib/logout";
 import { hashPassword, newPasswordError, verifyPassword } from "@/lib/password";
@@ -17,6 +18,7 @@ export type Errors = Partial<Record<"username" | "email" | "current" | "password
 export async function changeAccount(operation: Operation, data: FormData): Promise<Errors> {
   const session = await getSession();
   if (!session) redirect("/login");
+  if (!allowAttempt("account", String(session.user.id))) return { form: retryMessage };
   const id = Number(session.user.id);
   const db = await getDb();
   const read = (key: string) => {
@@ -28,6 +30,9 @@ export async function changeAccount(operation: Operation, data: FormData): Promi
 
   if (operation === "username" || operation === "email") {
     const isName = operation === "username";
+    if (!isName && session.user.emailVerified) {
+      return { email: "Changing a verified email requires email confirmation, which is not configured." };
+    }
     const value = read(operation).trim();
     const old = isName ? session.user.name : session.user.email;
     const taken = { [operation]: isName ? "That username is already taken." : "That email is already registered." };
@@ -41,7 +46,8 @@ export async function changeAccount(operation: Operation, data: FormData): Promi
     try {
       const rows = await db.update(users)
         .set(isName ? { username: value } : { email: value.toLowerCase(), emailVerified: false })
-        .where(and(eq(users.id, id), eq(users[operation], old))).returning({ id: users.id });
+        .where(and(eq(users.id, id), eq(users[operation], old),
+          isName ? undefined : eq(users.emailVerified, false))).returning({ id: users.id });
       if (!rows.length) return stale;
     } catch (error) {
       if (await findUser(operation, value)) return taken;

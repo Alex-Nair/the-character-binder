@@ -4,6 +4,7 @@ export const kinds = [
   "Statistic",
   "Variable",
   "Feature",
+  "Event",
 ] as const;
 export type Kind = (typeof kinds)[number];
 export const states = [
@@ -89,4 +90,5 @@ export function identifier(name: string) {
     .replace(/[^a-z0-9_]/g, "")
     .replace(/^(?=\d)/, "_");
 }
+
 

@@ -42,6 +42,7 @@ export function execute(r, features) {
     } catch (e) {
       Object.assign(r, before);
       errors.push(diagnostic(feature.name, e));
+      r.messages.push(errors.at(-1));
       if (bytes > 131072 || r.total > 60000 || errors.length >= 50) break;
     }
   }

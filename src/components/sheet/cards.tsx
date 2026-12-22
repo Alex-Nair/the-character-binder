@@ -1,4 +1,6 @@
 "use client";
+import { Button } from "@/components/ui/button";
+import { Description } from "./description";
 import {
   Activity,
   Axe,
@@ -101,6 +103,7 @@ export function PencilButton({
   );
 }
 type Props = {
+  execute: (row: Sheet["Event"][number]) => void;
   data: Sheet;
   section: Sheet["Section"][number];
   edit: (kind: Kind, row: Entry) => void;
@@ -168,7 +171,14 @@ function Slider({
     />
   );
 }
-export function SectionCard({ data, section, edit, adjust, send }: Props) {
+export function SectionCard({
+  data,
+  section,
+  edit,
+  adjust,
+  send,
+  execute,
+}: Props) {
   const write = data.role !== "READER";
   function panel(kind: Kind, row: Entry, content: ReactNode, extra = "") {
     const colour = "colour" in row ? colours[row.colour] : "white";
@@ -205,6 +215,14 @@ export function SectionCard({ data, section, edit, adjust, send }: Props) {
   const vars = data.Variable.filter(
     (r) => r.sectionId === section.id && !r.concealed,
   );
+  function isFeature(
+    row: Sheet["Event"][number] | Sheet["Feature"][number],
+  ): row is Sheet["Feature"][number] {
+    return "activationState" in row;
+  }
+  const events = data.Event.filter(
+    (r) => r.sectionId === section.id && !r.hidden,
+  );
   const feats = data.Feature.filter(
     (r) => r.sectionId === section.id && !r.concealed,
   );
@@ -228,7 +246,7 @@ export function SectionCard({ data, section, edit, adjust, send }: Props) {
             <>
               <div
                 className={
-                  row.bar ? "min-w-0 max-w-[45%]" : "w-full text-center"
+                  row.bar ? "w-32 max-w-[45%] shrink-0" : "w-full text-center"
                 }
               >
                 {title(row)}
@@ -282,75 +300,91 @@ export function SectionCard({ data, section, edit, adjust, send }: Props) {
       {!!(stats.length || vars.length) && !!feats.length && (
         <hr className="border-white/20" />
       )}
-      {!!feats.length && (
-        <div className="grid items-start gap-3 lg:grid-cols-2">
-          {feats.map((f) =>
-            panel(
-              "Feature",
-              f,
-              <>
-                <Dialog>
-                  <DialogTrigger
-                    aria-label={"View details for " + f.name}
-                    className="absolute inset-0 cursor-pointer rounded-xl hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-primary"
-                  />
-                  <DialogContent className="max-h-[85dvh] overflow-y-auto wrap-anywhere sm:max-w-lg">
-                    <DialogTitle className="pr-8">{title(f)}</DialogTitle>
-                    {f.displaySubtitle && (
-                      <p className="text-muted-foreground">
-                        {f.displaySubtitle}
-                      </p>
-                    )}
-                    <DialogDescription className="text-primary">
-                      {f.activationState.charAt(0) +
-                        f.activationState.slice(1).toLowerCase()}
-                    </DialogDescription>
-                    {f.displayDescription && (
-                      <p className="whitespace-pre-wrap">
-                        {f.displayDescription}
-                      </p>
-                    )}
-                  </DialogContent>
-                </Dialog>
-                <div
-                  className={
-                    "flex items-center justify-between gap-2 " +
-                    (write ? "pr-8" : "")
-                  }
-                >
-                  {title(f)}
-                  {!f.activationState.startsWith("ALWAYS") && (
-                    <input
-                      type="checkbox"
-                      className="relative z-10 disabled:pointer-events-none"
-                      aria-label={"Enable " + f.name}
-                      disabled={!write}
-                      checked={f.activationState === "ENABLED"}
-                      onChange={(e) =>
-                        send(
-                          "toggle",
-                          "Feature",
-                          f.id,
-                          e.target.checked ? { enabled: "on" } : {},
-                        )
-                      }
-                    />
-                  )}
-                </div>
-                {f.displaySubtitle && (
-                  <p className="text-sm text-muted-foreground">
-                    {f.displaySubtitle}
-                  </p>
+      {[feats, events].map(
+        (group, index) =>
+          group.length > 0 && (
+            <div key={index} className="space-y-4">
+              {index === 1 &&
+                !!(stats.length || vars.length || feats.length) && (
+                  <hr className="border-white/20" />
                 )}
-                {!f.hideDescription && f.displayDescription && (
-                  <p className="mt-3 whitespace-pre-wrap">
-                    {f.displayDescription}
-                  </p>
+              <div className="grid items-start gap-3 lg:grid-cols-2">
+                {group.map((f) =>
+                  panel(
+                    isFeature(f) ? "Feature" : "Event",
+                    f,
+                    <>
+                      <Dialog>
+                        <DialogTrigger
+                          aria-label={"View details for " + f.name}
+                          className="absolute inset-0 cursor-pointer rounded-xl hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-primary"
+                        />
+                        <DialogContent className="max-h-[85dvh] overflow-y-auto wrap-anywhere sm:max-w-lg">
+                          <DialogTitle className="pr-8">{title(f)}</DialogTitle>
+                          {f.displaySubtitle && (
+                            <p className="text-muted-foreground">
+                              {f.displaySubtitle}
+                            </p>
+                          )}
+                          <DialogDescription className="text-primary">
+                            {isFeature(f)
+                              ? f.activationState.charAt(0) +
+                                f.activationState.slice(1).toLowerCase()
+                              : "Event"}
+                          </DialogDescription>
+                          {f.displayDescription && (
+                            <Description text={f.displayDescription} />
+                          )}
+                        </DialogContent>
+                      </Dialog>
+                      <div
+                        className={
+                          "flex items-center justify-between gap-2 " +
+                          (write ? "pr-8" : "")
+                        }
+                      >
+                        {title(f)}
+                        {isFeature(f) &&
+                          !f.activationState.startsWith("ALWAYS") && (
+                            <input
+                              type="checkbox"
+                              className="relative z-10 disabled:pointer-events-none"
+                              aria-label={"Enable " + f.name}
+                              disabled={!write}
+                              checked={f.activationState === "ENABLED"}
+                              onChange={(e) =>
+                                send(
+                                  "toggle",
+                                  "Feature",
+                                  f.id,
+                                  e.target.checked ? { enabled: "on" } : {},
+                                )
+                              }
+                            />
+                          )}
+                      </div>
+                      {f.displaySubtitle && (
+                        <p className="text-sm text-muted-foreground">
+                          {f.displaySubtitle}
+                        </p>
+                      )}
+                      {!f.hideDescription && f.displayDescription && (
+                        <Description text={f.displayDescription} />
+                      )}
+                      {write && !isFeature(f) && (
+                        <Button
+                          className="relative z-10 mt-4 bg-emerald-400 text-emerald-950 hover:bg-emerald-300"
+                          onClick={() => execute(f)}
+                        >
+                          Execute
+                        </Button>
+                      )}
+                    </>,
+                  ),
                 )}
-              </>,
-            ),
-          )}
-        </div>
+              </div>
+            </div>
+          ),
       )}
     </>,
     "@container space-y-4",

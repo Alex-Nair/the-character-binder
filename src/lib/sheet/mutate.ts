@@ -1,3 +1,4 @@
+import { executeEvent } from "./event";
 import { and, eq, sql } from "drizzle-orm";
 import {
   sheets,
@@ -7,6 +8,7 @@ import {
   sections,
   statistics,
   variables,
+  events,
   features,
 } from "@/db/schema";
 import type { Sheet, Tx } from "./data";
@@ -26,9 +28,15 @@ const tables = {
   Statistic: statistics,
   Variable: variables,
   Feature: features,
+  Event: events,
 };
 
-export async function mutate(tx: Tx, data: Sheet, form: FormData) {
+export async function mutate(
+  tx: Tx,
+  data: Sheet,
+  form: FormData,
+  logs: string[] = [],
+) {
   const { sheet, role } = data;
   function text(key: string) {
     const v = form.get(key);
@@ -114,6 +122,11 @@ export async function mutate(tx: Tx, data: Sheet, form: FormData) {
   const row = data[kind].find((r) => r.id === id);
   if (id !== undefined && !row)
     throw new Validation("This entry no longer exists.");
+  if (action === "execute" && kind === "Event" && id) {
+    const result = await executeEvent(tx, data, id, form, logs);
+    if (result) throw new Validation(result);
+    return;
+  }
   if (action === "delete" && row) {
     if (kind === "Category" || kind === "Section") confirm(row.name);
     const table = tables[kind];
@@ -216,6 +229,19 @@ export async function mutate(tx: Tx, data: Sheet, form: FormData) {
     sortOrder: number("sortOrder", true),
   };
   const hidden = form.has("hidden");
+  if (kind === "Event") {
+    const fields = {
+      ...base,
+      hidden,
+      subtitle: text("subtitle"),
+      description: text("description"),
+      functionCode: text("functionCode"),
+      hideDescription: form.has("hideDescription"),
+    };
+    if (id) await tx.update(events).set(fields).where(eq(events.id, id));
+    else await tx.insert(events).values(fields);
+    return;
+  }
   if (kind === "Feature") {
     const fields = {
       ...base,

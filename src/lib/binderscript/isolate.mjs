@@ -32,7 +32,10 @@ export async function isolated(input) {
     });
   } finally {
     clearTimeout(timer);
-    await worker?.terminate();
-    active--;
+    try {
+      await worker?.terminate();
+    } finally {
+      active--;
+    }
   }
 }

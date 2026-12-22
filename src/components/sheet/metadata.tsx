@@ -20,8 +20,14 @@ export function Metadata({
   save: (f: FormData) => void;
 }) {
   const [image, setImage] = useState(sheet.image);
+  const [previous, setPrevious] = useState(sheet.image);
+  if (previous !== sheet.image) {
+    setPrevious(sheet.image);
+    setImage(sheet.image);
+  }
   const [bad, setBad] = useState("");
   const [empty, setEmpty] = useState<Record<string, boolean>>({});
+  const bases = useRef(new Map<string, string>());
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const warning = image && (!valid(image) || bad === image);
   return (
@@ -40,6 +46,21 @@ export function Metadata({
                   ? "border-amber-400 focus-visible:border-amber-400"
                   : "")
               }
+              ref={(node) => {
+                if (
+                  node &&
+                  !timers.current.has(field) &&
+                  document.activeElement !== node
+                )
+                  node.value = sheet[field] ?? "";
+              }}
+              onFocus={(e) => {
+                bases.current.set(field, e.currentTarget.value);
+              }}
+              onBlur={(e) => {
+                if (!timers.current.has(field))
+                  e.currentTarget.value = sheet[field] ?? "";
+              }}
               defaultValue={sheet[field] ?? ""}
               readOnly={!write}
               aria-invalid={empty[field]}
@@ -48,9 +69,14 @@ export function Metadata({
                 const invalid = field !== "image" && !value;
                 setEmpty((prev) => ({ ...prev, [field]: invalid }));
                 clearTimeout(timers.current.get(field));
+                timers.current.delete(field);
                 if (invalid) return;
                 const form = new FormData();
                 form.set("action", "metadata");
+                form.set(
+                  "original",
+                  bases.current.get(field) ?? sheet[field] ?? "",
+                );
                 form.set("field", field);
                 form.set(field, value);
                 timers.current.set(
@@ -60,6 +86,8 @@ export function Metadata({
                       setImage(value);
                       setBad("");
                     }
+                    timers.current.delete(field);
+                    bases.current.set(field, value);
                     save(form);
                   }, 300),
                 );

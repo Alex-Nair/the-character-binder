@@ -78,6 +78,7 @@ const owned = () => ({
 
 export const sheets = sqliteTable("sheets", {
   ...owned(),
+  revision: integer("revision").notNull().default(0),
   system: text("system"),
   isBlueprint: flag("is_blueprint"),
   ...timestamps(),
@@ -151,6 +152,18 @@ export const variables = sqliteTable("variables", {
 
 const states = ["ALWAYS ENABLED", "ALWAYS DISABLED", "ENABLED", "DISABLED"] as const;
 
+export const events = sqliteTable("events", {
+  ...element(),
+  subtitle: blank("subtitle"),
+  description: blank("description"),
+  functionCode: blank("function_code"),
+  hideDescription: flag("hide_description"),
+  hidden: flag("hidden"),
+}, t => [
+  index("events_section").on(t.sectionId, t.name),
+  nonblank("event_name", t.name),
+]);
+
 export const features = sqliteTable("features", {
   ...element(),
   subtitle: blank("subtitle"),
@@ -192,7 +205,7 @@ export const characterPartyLinks = sqliteTable("character_party_links", {
 ]);
 
 export const relations = defineRelations({
-  users, accounts, sessions, sheets, categories, sections, statistics, variables, features,
+  users, accounts, sessions, sheets, categories, sections, statistics, variables, features, events,
   sheetAccess, parties, characterPartyLinks,
 }, r => ({
   accounts: {
@@ -223,12 +236,16 @@ export const relations = defineRelations({
     statistics: r.many.statistics(),
     variables: r.many.variables(),
     features: r.many.features(),
+    events: r.many.events(),
   },
   statistics: {
     section: r.one.sections({ from: r.statistics.sectionId, to: r.sections.id, optional: false }),
   },
   variables: {
     section: r.one.sections({ from: r.variables.sectionId, to: r.sections.id, optional: false }),
+  },
+  events: {
+    section: r.one.sections({ from: r.events.sectionId, to: r.sections.id, optional: false }),
   },
   features: {
     section: r.one.sections({ from: r.features.sectionId, to: r.sections.id, optional: false }),
@@ -246,5 +263,3 @@ export const relations = defineRelations({
     party: r.one.parties({ from: r.characterPartyLinks.partyId, to: r.parties.id, optional: false }),
   },
 }));
-
-

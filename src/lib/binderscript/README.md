@@ -42,3 +42,44 @@ Use `{global.status} · Bonus {global.bonus}` in a feature subtitle. Earlier cal
 ## Limits
 
 200 iterations per loop, 12 nested calls, 48 parser nesting levels, 512 collection entries, 8192 characters per computed string, 32 KiB per feature, 128 KiB combined source, 8000 weighted steps per feature and 60000 per sheet. Up to 50 diagnostics. A sheet worker has a one-second timeout, 32 MiB old generation and 4 MiB young generation limits. At most four workers per process, 1 MiB input each. Worker failure returns a sheet-level error. Worker threads share a process and are not an OS security boundary.
+
+## Events
+
+Only writers and owners can execute a saved event. An event runs once with the calculated attributes of the current sheet. It has its own locals and functions. It can read variables and maximums but can only persist changes to statistic values. Both `health -= amount` and `health.value -= amount` change current health. Successful execution recalculates the sheet. Errors roll back the transaction.
+
+Declare up to 32 named parameters at the top of the script, one per line. Lists contain up to 512 strings. Dictionary parameters are unsupported. Parameter names must not shadow attributes or built-ins.
+
+```
+param damageRoll: string
+param armour: number
+param critical: boolean
+param targets: list
+
+var amount = roll(damageRoll)
+if (critical) { amount *= 2 }
+if (contains(targets, sheet.name)) {
+    health -= max(0, amount - armour)
+}
+```
+
+Use random(1, 6) for an inclusive integer or uniform(0, 1) for a fractional sample. Both roll(2d6 + 2) and roll("4d6 + 2d4 + (3d6 + 3) / 2") work. Dice strings are arithmetic only. At most 200 dice per execution, with 1 to 1,000,000 sides each. Random functions are event-only. Event descriptions and subtitles use ordinary read-only sheet interpolation, without access to runtime parameters.
+
+Descriptions support *italic*, **bold** and a literal `<hr>` divider. Press Tab to indent the script or description by four spaces. Press Escape then Tab to leave the text area.
+
+### Strings and debugging
+
+Strings and lists accept slices with an exclusive end. Negative positions
+count from the end. String positions count Unicode code points.
+
+```text
+var phrase = "this is a test"
+var words = split(phrase, " ")
+log(phrase[4:-1])
+log(join(words[:2], ","))
+log(isnumeric("-1.25"))
+```
+
+`isnumeric` accepts finite numbers and trimmed decimal strings, including
+signed values and exponent notation. Use `log` in feature or event code,
+outside inline expressions. Messages survive rollback. Keep output short
+as only the first 100 messages are logged and long entries are truncated.

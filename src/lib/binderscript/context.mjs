@@ -1,6 +1,13 @@
 // Resolve only named BinderScript paths. Raw sheet objects never become script values.
 export function installContext(r, input) {
-  const { sheet, features, sections, categories, attributes } = input;
+  const {
+    sheet,
+    features,
+    events = [],
+    sections,
+    categories,
+    attributes,
+  } = input;
   r.visibility = new Map(features.map((f) => [f.id, f.hidden]));
   const root = { kind: "sheet", row: sheet };
   function wrap(kind, row) {
@@ -53,7 +60,11 @@ export function installContext(r, input) {
   }
   function members(scope, what) {
     r.tick(
-      categories.length + sections.length + features.length + attributes.length,
+      categories.length +
+        sections.length +
+        features.length +
+        events.length +
+        attributes.length,
     );
     const { kind, row } = scope;
     if (kind === "feature") r.fail("Expected a container");
@@ -68,16 +79,19 @@ export function installContext(r, input) {
     const items =
       what === "feature"
         ? features
-        : what === "element"
-          ? [...features, ...attributes]
-          : attributes.filter(
-              (a) => what === "attribute" || a.stat === (what === "statistic"),
-            );
+        : what === "event"
+          ? events
+          : what === "element"
+            ? [...features, ...attributes, ...events]
+            : attributes.filter(
+                (a) =>
+                  what === "attribute" || a.stat === (what === "statistic"),
+              );
     return items.filter((i) => ids.has(i.sectionId));
   }
   function inspect(scope, key, args) {
     const match =
-      /^(count|has)(Category|Categories|Section|Feature|Attribute|Statistic|Variable|Element)s?$/.exec(
+      /^(count|has)(Category|Categories|Section|Feature|Event|Attribute|Statistic|Variable|Element)s?$/.exec(
         key,
       );
     if (!match || args.length > 1 || (match[1] === "has" && !args.length))
@@ -94,6 +108,7 @@ export function installContext(r, input) {
     "Category",
     "Section",
     "Feature",
+    "Event",
     "Attribute",
     "Statistic",
     "Variable",
@@ -115,7 +130,10 @@ export function installContext(r, input) {
       const visible = kind === "feature" && key === "hidden";
       return {
         get() {
-          if (visible) return r.visibility.get(row.id);
+          if (visible)
+            return row === r.feature && !("activationState" in row)
+              ? row.hidden
+              : r.visibility.get(row.id);
           if (key === "name") return row.name;
           if (kind === "sheet" && ["system", "isBlueprint"].includes(key))
             return row[key];
@@ -130,7 +148,7 @@ export function installContext(r, input) {
           r.fail("Unknown property: " + key);
         },
         set(value) {
-          if (!visible) r.fail("Read-only sheet property");
+          if (r.event || !visible) r.fail("Read-only sheet property");
           r.visibility.set(row.id, r.bool(value));
         },
       };
