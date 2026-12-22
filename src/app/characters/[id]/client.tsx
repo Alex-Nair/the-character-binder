@@ -1,0 +1,448 @@
+"use client";
+import { useState, useLayoutEffect, useRef, type SubmitEvent } from "react";
+import { unstable_rethrow } from "next/navigation";
+import { Settings, Plus, EyeOff } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Icon, SectionCard, PencilButton } from "@/components/sheet/cards";
+import { Metadata } from "@/components/sheet/metadata";
+import {
+  Editor,
+  Field,
+  Check,
+  control,
+  type Entry,
+} from "@/components/sheet/editor";
+import { kinds, maximum, type Kind } from "@/lib/sheet/options";
+import type { Sheet } from "@/lib/sheet/data";
+import { saveCharacter } from "./server";
+
+type Mode =
+  | "Add"
+  | "Settings"
+  | "Share"
+  | "Warning"
+  | "Destroy"
+  | "Edit"
+  | "Delete"
+  | "Value"
+  | "Hidden";
+type Modal = { mode: Mode; kind?: Kind; row?: Entry };
+
+export default function Client({ initial }: { initial: Sheet }) {
+  const [data, setData] = useState(initial);
+  const [previous, setPrevious] = useState(initial);
+  const tabs = useRef<HTMLElement>(null);
+  const editor = useRef<HTMLFormElement>(null);
+  const [selected, select] = useState(initial.Category[0]?.id ?? 0);
+  const [modal, setModal] = useState<Modal | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [revision, refresh] = useState(0);
+  if (previous !== initial) {
+    setPrevious(initial);
+    setData(initial);
+  }
+  const { sheet, role } = data;
+  const write = role !== "READER";
+  const category = data.Category.find((c) => c.id === selected);
+  const sections = data.Section.filter((s) => s.categoryId === selected);
+  const hidden = [...data.Variable, ...data.Feature].filter(
+    (r) => r.hidden && sections.some((s) => s.id === r.sectionId),
+  );
+  const { mode, kind, row } = modal ?? {};
+  function open(next: Modal | null) {
+    setModal(next);
+    setError("");
+  }
+  function edit(kind: Kind, row: Entry) {
+    open({ mode: "Edit", kind, row });
+  }
+  useLayoutEffect(() => () => setModal(null), []);
+  useLayoutEffect(() => {
+    const nav = tabs.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!nav || !active) return;
+    const offset = active.getBoundingClientRect().left - nav.getBoundingClientRect().left;
+    if (offset < 0 || offset + active.clientWidth > nav.clientWidth) {
+      nav.scrollBy({ left: offset + (active.clientWidth - nav.clientWidth) / 2 });
+    }
+  }, [category?.id, category?.sortOrder, category?.name]);
+  async function save(form: FormData, dialog = false) {
+    if (dialog) setBusy(true);
+    setError("");
+    try {
+      const result = await saveCharacter(sheet.id, form);
+      if ("error" in result) {
+        setError(result.error);
+        const input = editor.current?.elements.namedItem(result.field);
+        if (dialog && input instanceof HTMLElement) {
+          input.setAttribute("aria-invalid", "true");
+          input.setAttribute("aria-describedby", "sheet-error");
+          input.focus();
+        }
+        return;
+      }
+      setData(result.data);
+      if (result.created) select(result.created);
+      if (dialog) {
+        if (mode === "Share") refresh((n) => n + 1);
+        else open(null);
+      }
+    } catch (e) {
+      unstable_rethrow(e);
+      setError("Unable to save this change. Please try again.");
+    } finally {
+      if (dialog) setBusy(false);
+    }
+  }
+  function send(
+    action: string,
+    kind: Kind,
+    id: number,
+    values: Record<string, string>,
+  ) {
+    const form = new FormData();
+    for (const [key, value] of Object.entries({
+      ...values,
+      action,
+      kind,
+      id: String(id),
+    }))
+      form.set(key, value);
+    void save(form);
+  }
+  function submit(e: SubmitEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const form = new FormData(e.currentTarget);
+    if (kind) form.set("kind", kind);
+    if (row) form.set("id", String(row.id));
+    form.set("categoryId", String(selected));
+    form.set("action", mode === "Edit" ? "save" : mode!.toLowerCase());
+    void save(form, true);
+  }
+  const deleting = mode === "Delete" || mode === "Destroy";
+  const confirmName =
+    mode === "Destroy"
+      ? sheet.name
+      : kind === "Category" || kind === "Section"
+        ? row?.name
+        : null;
+  const title =
+    mode === "Edit"
+      ? (row ? "Edit " : "New ") + kind
+      : mode === "Value"
+        ? row?.name
+        : mode === "Delete"
+          ? "Delete " + kind + "?"
+          : mode === "Warning"
+            ? "Delete this character?"
+            : mode === "Destroy"
+              ? "Confirm character deletion"
+              : mode === "Share"
+                ? "Manage access"
+                : mode === "Hidden"
+                  ? "Hidden entries"
+                  : mode === "Add"
+                    ? "Add to sheet"
+                    : "Character settings";
+  return (
+    <div className="min-w-0 px-4 pt-4 pb-28 sm:px-8">
+      <header className="relative flex min-h-10 items-center justify-center px-12">
+        <h1 className="text-center text-2xl font-bold wrap-anywhere">
+          {sheet.name}
+        </h1>
+        {role === "OWNER" && (
+          <Button
+            aria-label="Character settings"
+            className="absolute right-0"
+            variant="ghost"
+            onClick={() => open({ mode: "Settings" })}
+          >
+            <Settings />
+          </Button>
+        )}
+      </header>
+      <nav ref={tabs} aria-label="Categories" className="my-3 overflow-x-auto pb-2">
+        <div className="mx-auto flex w-max gap-2">
+          {[...data.Category, { id: 0, name: "Metadata", icon: "" }].map(
+            (c) => (
+              <Button
+                key={c.id}
+                title={c.name}
+                aria-pressed={c.id === (category?.id ?? 0)}
+                variant={c.id === (category?.id ?? 0) ? "default" : "outline"}
+                className="h-10 w-72"
+                onClick={() => {
+                  select(c.id);
+                  setError("");
+                }}
+              >
+                <Icon name={c.icon} />
+                <span className="truncate">{c.name}</span>
+              </Button>
+            ),
+          )}
+        </div>
+      </nav>
+      <h2 className="mb-4 text-center text-xl font-semibold wrap-anywhere">
+        <Icon name={category?.icon ?? ""} /> {category?.name ?? "Metadata"}
+      </h2>
+      {error && !modal && (
+        <p role="alert" className="text-center text-destructive">
+          {error}
+        </p>
+      )}
+      {category ? (
+        <div className="space-y-5">
+          {!sections.length && (
+            <p className="text-center text-muted-foreground">
+              No sections yet.
+            </p>
+          )}
+          {sections.map((section) => (
+            <SectionCard
+              key={section.id}
+              {...{ section, data, edit, send }}
+              adjust={(row) => open({ mode: "Value", kind: "Statistic", row })}
+            />
+          ))}
+        </div>
+      ) : (
+        <Metadata sheet={sheet} write={write} save={save} />
+      )}
+      {write && (
+        <div className="fixed right-5 bottom-5 z-10 flex items-center gap-3 rounded-full border bg-card p-2 shadow-xl">
+          {!!hidden.length && (
+            <Button
+              variant="ghost"
+              aria-label="Hidden entries"
+              onClick={() => open({ mode: "Hidden" })}
+            >
+              <EyeOff />
+            </Button>
+          )}
+          {category && (
+            <PencilButton
+              name={category.name}
+              click={() => edit("Category", category)}
+            />
+          )}
+          <Button
+            className="size-11 rounded-full"
+            aria-label="Add to sheet"
+            onClick={() => open({ mode: "Add" })}
+          >
+            <Plus />
+          </Button>
+        </div>
+      )}
+      <Dialog
+        open={!!modal}
+        onOpenChange={(v) => {
+          if (!v && !busy) open(null);
+        }}
+      >
+        {modal && (
+          <DialogContent
+            key={mode + String(kind) + revision}
+            showCloseButton={!busy}
+            className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
+          >
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription
+              className={deleting || mode === "Warning" ? "" : "sr-only"}
+            >
+              {deleting || mode === "Warning"
+                ? "This permanently deletes " +
+                  (row?.name ?? sheet.name) +
+                  " and everything inside it. This cannot be undone."
+                : sheet.name}
+            </DialogDescription>
+            {mode === "Add" ? (
+              kinds.map((k) => (
+                <Button
+                  key={k}
+                  variant="outline"
+                  disabled={
+                    k !== "Category" &&
+                    (!category || (k !== "Section" && !sections.length))
+                  }
+                  onClick={() => open({ mode: "Edit", kind: k })}
+                >
+                  {k}
+                </Button>
+              ))
+            ) : mode === "Hidden" ? (
+              hidden.map((h) => (
+                <Button
+                  key={("identifier" in h ? "v" : "f") + h.id}
+                  variant="outline"
+                  onClick={() =>
+                    edit("identifier" in h ? "Variable" : "Feature", h)
+                  }
+                >
+                  {"identifier" in h ? "Variable" : "Feature"} · {h.name}
+                </Button>
+              ))
+            ) : mode === "Settings" ? (
+              <>
+                <Button onClick={() => open({ mode: "Share" })}>
+                  Manage access
+                </Button>
+                <Button
+                  variant="destructive"
+                  onClick={() => open({ mode: "Warning" })}
+                >
+                  Delete character
+                </Button>
+              </>
+            ) : mode === "Warning" ? (
+              <Button
+                variant="destructive"
+                onClick={() => open({ mode: "Destroy" })}
+              >
+                Continue
+              </Button>
+            ) : (
+              <form ref={editor} className="space-y-4" onSubmit={submit}
+                onInput={(event) => {
+                  if (event.target instanceof HTMLElement) {
+                    event.target.removeAttribute("aria-invalid");
+                    event.target.removeAttribute("aria-describedby");
+                  }
+                  setError("");
+                }}>
+                {mode === "Edit" && kind && (
+                  <Editor kind={kind} row={row} sections={sections} />
+                )}
+                {deleting && confirmName && (
+                  <Field label={"Type “" + confirmName + "” to confirm"}>
+                    <Input required name="confirm" autoComplete="off" />
+                  </Field>
+                )}
+                {mode === "Value" && row && "value" in row && (
+                  <>
+                    <Field label="Operation">
+                      <select name="mode" className={control}>
+                        <option>Set</option>
+                        <option>Add</option>
+                        <option>Subtract</option>
+                      </select>
+                    </Field>
+                    <Field
+                      label={
+                        "Value (0–" +
+                        maximum +
+                        (row.type === "PERCENTAGE" ? "%" : "") +
+                        ")"
+                      }
+                    >
+                      <Input
+                        required
+                        name="value"
+                        type="number"
+                        step="any"
+                        min="0"
+                        defaultValue={row.value}
+                      />
+                    </Field>
+                  </>
+                )}
+                {mode === "Share" && (
+                  <>
+                    {[false, true].map((write) => (
+                      <div key={String(write)}>
+                        <h3 className="font-semibold">
+                          {write ? "Writers" : "Readers"}
+                        </h3>
+                        {data.access
+                          .filter((a) => a.write === write)
+                          .map((a) => (
+                            <div
+                              key={a.id}
+                              className="flex items-center justify-between gap-2 border-b py-1"
+                            >
+                              <span className="wrap-anywhere">{a.name}</span>
+                              <Button
+                                type="button"
+                                disabled={busy}
+                                variant="ghost"
+                                className="text-destructive"
+                                onClick={() => {
+                                  const form = new FormData();
+                                  form.set("action", "remove");
+                                  form.set("user", String(a.id));
+                                  void save(form, true);
+                                }}
+                              >
+                                Remove
+                              </Button>
+                            </div>
+                          ))}
+                      </div>
+                    ))}
+                    <Field label="Username">
+                      <Input required name="username" />
+                    </Field>
+                    <Check name="writeAccess" label="Write access" />
+                  </>
+                )}
+                {error && (
+                  <p id="sheet-error" role="alert" className="text-destructive">
+                    {error}
+                  </p>
+                )}
+                <DialogFooter>
+                  {mode === "Edit" && row && (
+                    <Button
+                      type="button"
+                      disabled={busy}
+                      variant="destructive"
+                      className="mr-auto"
+                      onClick={() => open({ ...modal, mode: "Delete" })}
+                    >
+                      Delete
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    disabled={busy}
+                    variant="outline"
+                    onClick={() => open(null)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    disabled={busy}
+                    variant={deleting ? "destructive" : "default"}
+                    type="submit"
+                  >
+                    {busy
+                      ? "Saving…"
+                      : deleting
+                        ? "Delete"
+                        : mode === "Share"
+                          ? "Add or update"
+                          : mode === "Edit" && !row
+                            ? "Create"
+                            : "Save"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            )}
+          </DialogContent>
+        )}
+      </Dialog>
+    </div>
+  );
+}
+

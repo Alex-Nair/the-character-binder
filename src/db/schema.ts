@@ -110,6 +110,7 @@ export const sections = sqliteTable("sections", {
 ]);
 
 const element = () => ({
+  sortOrder: integer("sort_order").notNull().default(0),
   id: id(),
   sectionId: integer("section_id").notNull().references(() => sections.id, cascade),
   name: required("name"),

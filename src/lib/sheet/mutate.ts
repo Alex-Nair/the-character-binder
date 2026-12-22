@@ -1,0 +1,261 @@
+import { and, eq, sql } from "drizzle-orm";
+import {
+  sheets,
+  users,
+  sheetAccess,
+  categories,
+  sections,
+  statistics,
+  variables,
+  features,
+} from "@/db/schema";
+import type { Sheet, Tx } from "./data";
+import { kinds, states, icons, colours, maximum, clamp } from "./options";
+
+export class Validation extends Error {
+  constructor(
+    message: string,
+    public field = "",
+  ) {
+    super(message);
+  }
+}
+const tables = {
+  Category: categories,
+  Section: sections,
+  Statistic: statistics,
+  Variable: variables,
+  Feature: features,
+};
+
+export async function mutate(tx: Tx, data: Sheet, form: FormData) {
+  const { sheet, role } = data;
+  function text(key: string) {
+    const v = form.get(key);
+    if (v !== null && typeof v !== "string")
+      throw new Validation("Invalid field.", key);
+    return v ?? "";
+  }
+  function required(key: string) {
+    const value = text(key).trim();
+    if (!value) throw new Validation("This field is required.", key);
+    return value;
+  }
+  function number(key: string, integer = false) {
+    const value = Number(required(key));
+    if (!Number.isFinite(value) || (integer && !Number.isSafeInteger(value)))
+      throw new Validation(
+        integer ? "Enter a whole number." : "Enter a number.",
+        key,
+      );
+    return value;
+  }
+  function choice<T extends string>(key: string, list: readonly T[]) {
+    const value = list.find((item) => item === text(key));
+    if (value === undefined)
+      throw new Validation("Choose a valid option.", key);
+    return value;
+  }
+  function confirm(name: string) {
+    if (text("confirm") !== name)
+      throw new Validation("Enter the exact name to confirm.", "confirm");
+  }
+  const action = text("action");
+  if (role === "READER") throw new Validation("Write access required.");
+  if (["destroy", "share", "remove"].includes(action)) {
+    if (role !== "OWNER") throw new Validation("Owner access required.");
+    if (action === "destroy") {
+      confirm(sheet.name);
+      await tx.delete(sheets).where(eq(sheets.id, sheet.id));
+      return;
+    }
+    if (action === "remove") {
+      await tx
+        .delete(sheetAccess)
+        .where(
+          and(
+            eq(sheetAccess.sheetId, sheet.id),
+            eq(sheetAccess.userId, number("user", true)),
+          ),
+        );
+      return;
+    }
+    const [user] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`${users.username} = ${required("username")} COLLATE NOCASE`);
+    if (!user || user.id === sheet.ownerId)
+      throw new Validation(
+        "Choose an existing user other than yourself.",
+        "username",
+      );
+    const writeAccess = form.has("writeAccess");
+    await tx
+      .insert(sheetAccess)
+      .values({ sheetId: sheet.id, userId: user.id, writeAccess })
+      .onConflictDoUpdate({
+        target: [sheetAccess.userId, sheetAccess.sheetId],
+        set: { writeAccess },
+      });
+    return;
+  }
+  if (action === "metadata") {
+    const field = choice("field", ["name", "system", "image"] as const);
+    await tx
+      .update(sheets)
+      .set({
+        [field]: field === "image" ? text(field).trim() : required(field),
+      })
+      .where(eq(sheets.id, sheet.id));
+    return;
+  }
+  const kind = choice("kind", kinds);
+  const id = form.has("id") ? number("id", true) : undefined;
+  const row = data[kind].find((r) => r.id === id);
+  if (id !== undefined && !row)
+    throw new Validation("This entry no longer exists.");
+  if (action === "delete" && row) {
+    if (kind === "Category" || kind === "Section") confirm(row.name);
+    const table = tables[kind];
+    await tx.delete(table).where(eq(table.id, row.id));
+    return;
+  }
+  if (action === "value" && kind === "Statistic" && row && "value" in row) {
+    const input = number("value");
+    const mode = choice("mode", ["Set", "Add", "Subtract"] as const);
+    if (input < 0 || (mode === "Set" && input > maximum))
+      throw new Validation("Enter a value within range.", "value");
+    const value =
+      mode === "Set" ? input : row.value + (mode === "Add" ? input : -input);
+    await tx
+      .update(statistics)
+      .set({ value: clamp(value, maximum) })
+      .where(eq(statistics.id, row.id));
+    return;
+  }
+  if (
+    action === "toggle" &&
+    kind === "Feature" &&
+    row &&
+    "activationState" in row
+  ) {
+    if (!["ENABLED", "DISABLED"].includes(row.activationState))
+      throw new Validation("This feature is locked.");
+    await tx
+      .update(features)
+      .set({ activationState: form.has("enabled") ? "ENABLED" : "DISABLED" })
+      .where(eq(features.id, row.id));
+    return;
+  }
+  if (action !== "save") throw new Validation("Invalid action.");
+  const name = required("name");
+  const icon = choice("icon", ["", ...icons]);
+  const duplicate = (r: { id: number; name: string }) =>
+    r.id !== id && r.name.toLowerCase() === name.toLowerCase();
+  if (kind === "Category") {
+    if (name.toLowerCase() === "metadata" || data.Category.some(duplicate))
+      throw new Validation("Choose a different category name.", "name");
+    const fields = {
+      sheetId: sheet.id,
+      name,
+      icon,
+      sortOrder: number("sortOrder", true),
+    };
+    if (id)
+      return void (await tx
+        .update(categories)
+        .set(fields)
+        .where(eq(categories.id, id)));
+    return (await tx.insert(categories).values(fields).returning())[0].id;
+  }
+  const colour = choice("colour", Object.keys(colours));
+  const categoryId = number("categoryId", true);
+  if (!data.Category.some((c) => c.id === categoryId))
+    throw new Validation("Invalid category.");
+  if (kind === "Section") {
+    if (row && (!("categoryId" in row) || row.categoryId !== categoryId))
+      throw new Validation("Invalid section.");
+    if (data.Section.some((s) => s.categoryId === categoryId && duplicate(s)))
+      throw new Validation("Choose a different section name.", "name");
+    const fields = {
+      categoryId,
+      name,
+      icon,
+      colour,
+      sortOrder: number("sortOrder", true),
+    };
+    if (id) await tx.update(sections).set(fields).where(eq(sections.id, id));
+    else await tx.insert(sections).values(fields);
+    return;
+  }
+  const sectionId = number("sectionId", true);
+  const validSection = (key: number) =>
+    data.Section.some((s) => s.id === key && s.categoryId === categoryId);
+  if (
+    !validSection(sectionId) ||
+    (row && (!("sectionId" in row) || !validSection(row.sectionId)))
+  )
+    throw new Validation("Choose a section in this category.", "sectionId");
+  const base = {
+    sectionId,
+    name,
+    icon,
+    colour,
+    sortOrder: number("sortOrder", true),
+  };
+  const hidden = form.has("hidden");
+  if (kind === "Feature") {
+    const fields = {
+      ...base,
+      hidden,
+      subtitle: text("subtitle"),
+      description: text("description"),
+      functionCode: text("functionCode"),
+      hideDescription: form.has("hideDescription"),
+      activationState: choice("activationState", states),
+      executionOrder: number("executionOrder", true),
+    };
+    if (id) await tx.update(features).set(fields).where(eq(features.id, id));
+    else await tx.insert(features).values(fields);
+    return;
+  }
+  const identifier = required("identifier");
+  if (!/^[a-z_][a-z0-9_]*$/.test(identifier))
+    throw new Validation(
+      "Use lowercase letters, digits and underscores. Start with a letter or underscore.",
+      "identifier",
+    );
+  for (const key of ["Statistic", "Variable"] as const) {
+    if (
+      data[key].some(
+        (r) => r.identifier === identifier && (key !== kind || r.id !== id),
+      )
+    )
+      throw new Validation(
+        "This identifier is already used on this sheet.",
+        "identifier",
+      );
+  }
+  const hasMaximum = form.has("hasMaximum");
+  const bar = form.has("bar");
+  if (bar && !hasMaximum) throw new Validation("Bars require a maximum.");
+  const fields = {
+    ...base,
+    identifier,
+    hasMaximum,
+    bar,
+    type: hasMaximum ? choice("type", ["STANDARD", "PERCENTAGE"]) : "STANDARD",
+  };
+  if (kind === "Statistic") {
+    if (id)
+      await tx.update(statistics).set(fields).where(eq(statistics.id, id));
+    else await tx.insert(statistics).values({ ...fields, value: maximum });
+  } else {
+    if (id)
+      await tx
+        .update(variables)
+        .set({ ...fields, hidden })
+        .where(eq(variables.id, id));
+    else await tx.insert(variables).values({ ...fields, hidden });
+  }
+}
