@@ -31,7 +31,7 @@ insert into features values(1,1,'Core','','White',0,'ALWAYS ENABLED','','','hp=4
     assert.equal(reader.Feature.length, 0);
     assert.equal(await value(), 80);
     await client.execute("update features set function_code='hp=5;bad++'");
-    assert.equal((await read(1)).errors.length, 1);
+    assert.deepEqual((await read(1)).errors.map(e => e.message), ["Unknown reference: bad"]);
     assert.equal(await value(), 80);
     await client.execute("update features set function_code=''");
     await read(1);

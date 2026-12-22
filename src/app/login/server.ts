@@ -24,7 +24,7 @@ export async function validateLogin(data: FormData) {
   if (!passwordFits(password)) return invalid;
   const user = await findUser(identifier.includes("@") ? "email" : "username", identifier);
   if (!allowAttempt("login", user?.email ?? identifier)) return { username: retryMessage };
-  // Run the same bcrypt work for unknown users without selecting a fallback account.
+  // Perform password hashing for unknown users without selecting a fallback account.
   if (!user) {
     await hashPassword(password);
     return invalid;

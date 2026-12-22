@@ -9,19 +9,30 @@ function evaluate(expression) {
   return r.globals.get("result");
 }
 
-test("length counts items, distinct keys and Unicode positions", () => {
-  assert.deepEqual(evaluate(' [length([]), length({}), length("")]'), [0, 0, 0]);
-  assert.deepEqual(evaluate('[length([null,[],{}]), length({"a":1,"a":2}), length("A🎲")]'), [3, 1, 2]);
+for (const [expression, expected] of [
+  ["length([])", 0],
+  ["length({})", 0],
+  ['length("")', 0],
+  ["length([null,[],{}])", 3],
+  ['length({"a":1,"a":2})', 1],
+  ['length("A🎲")', 2],
+  ["1 in []", false],
+  ['1 in ["1",true]', false],
+  ["null in [null]", true],
+  ["[] in [[]]", false],
+  ['1+2 in [3] and "a" in {"a":1}.keys() ? 7 : 0', 7],
+  ["true or 1 in null", true],
+]) {
+  test(expression, () => assert.equal(evaluate(expression), expected));
+}
+
+test("length counts Unicode positions through the string limit", () => {
   for (const text of ["🎲🎲", "e\u0301", "a🎲b", "x".repeat(8192)]) {
     assert.equal(evaluate(`length("${text}")`), Array.from(text).length);
   }
 });
 
-test("membership uses strict types, identity and comparison precedence", () => {
-  assert.deepEqual(evaluate('[1 in [], 1 in ["1",true], null in [null], [] in [[]]]'),
-    [false, false, true, false]);
-  assert.equal(evaluate('1+2 in [3] and "a" in {"a":1}.keys() ? 7 : 0'), 7);
-  assert.equal(evaluate("true or 1 in null"), true);
+test("membership recognizes a list containing itself", () => {
   const r = new Runtime();
   r.run("var a=[];append(a,a);global var found=a in a");
   assert.equal(r.globals.get("found"), true);
@@ -48,23 +59,39 @@ for (const [source, error] of [
   ["{}.constructor()", /unavailable function/], ["{}.keys().keys()", /dictionary/],
 ]) test("rejects " + source, () => assert.throws(() => evaluate(source), error));
 
-test("maximum collections and repeated scans respect budgets", () => {
+test("dictionary keys accept 512 entries and reject 513", () => {
   const entries = Array.from({ length: 512 }, (_, i) => `"${i}":0`).join(",");
   assert.equal(evaluate(`length({${entries}}.keys())`), 512);
   assert.throws(() => evaluate(`{${entries},"more":0}.keys()`), /Collection limit/);
+});
+
+test("a full range includes its last element", () => {
   assert.equal(evaluate("511 in range(512)"), true);
+});
+
+test("repeated full scans exhaust the instruction budget", () => {
   assert.throws(() => new Runtime().run("var a=range(512);while(999 in a == false){1}"), /Instruction limit/);
 });
 
-test("repeated syntax uses fresh values, independent modes and bounded storage", () => {
+test("repeated syntax uses fresh values", () => {
   const r = new Runtime();
   r.run("var x=0;var a=[]");
   for (let i = 0; i < 100; i++) r.run("append(a,[x]);x++");
   assert.deepEqual(r.scopes[0].get("a"), Array.from({length: 100}, (_, i) => [i]));
+});
+
+test("statement cache entries cannot bypass inline parsing", () => {
+  const r = new Runtime();
+  r.run("var x=0;x=2");
   r.run("x=2");
-  assert.throws(() => r.syntax("x=2", true));
+  assert.throws(() => r.syntax("x=2", true), /Expected one expression/);
+});
+
+test("script cache retains 32 entries after 100 distinct assignments", () => {
+  const r = new Runtime();
+  r.run("var x=0");
   for (let i = 0; i < 100; i++) r.run("x=" + i);
-  assert.ok(r.scripts.size <= 32);
+  assert.equal(r.scripts.size, 32);
 });
 
 test("rollback restores functions and collections for later features and inline text", () => {
@@ -79,6 +106,6 @@ test("rollback restores functions and collections for later features and inline 
       functionCode, description: '{global.ok} {length(global.d)} {"b" in global.d.keys()}',
     })),
   });
-  assert.equal(out.errors.length, 1);
+  assert.deepEqual(out.errors.map(e => e.message), ["Expected a list after in"]);
   assert.equal(out.features[2].description, "true 1 false");
 });

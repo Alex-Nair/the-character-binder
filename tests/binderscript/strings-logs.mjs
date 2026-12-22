@@ -40,9 +40,14 @@ test("Python-style slicing, indexing, split, join and numeric validation", async
   );
 });
 test("ordered logs survive event rollback, invalid slices fail", async () => {
-  for (const code of ['"abc"[1.2:]', '[1][:"x"]', '"x"[0]="y"', "1/0"]) {
+  for (const [code, reason] of [
+    ['"abc"[1.2:]', /Slice indices must be integers$/],
+    ['[1][:"x"]', /Slice indices must be integers$/],
+    ['"x"[0]="y"', /Strings are immutable$/],
+    ["1/0", /Division by zero$/],
+  ]) {
     const result = await run('log("before");log(2);' + code);
-    assert(result.error);
+    assert.match(result.error, reason, code);
     assert.deepEqual(
       result.logs.map((m) => m.message),
       ["before", "2"],
@@ -60,7 +65,7 @@ test("feature messages interleave with errors and interpolation cannot log", asy
       description: id ? '{log("bad")}' : "",
     })),
   });
-  assert.equal(out.errors.length, 2);
+  assert.deepEqual(out.errors.map(e => e.message), ["Unknown or unavailable function", "Read-only expression"]);
   assert.deepEqual(
     out.messages.map((m) => (m.log ? m.message : "error")),
     ["a", "error", "b", "error"],

@@ -21,7 +21,11 @@ test("host and prototype access rejected", async () => {
     "this.__proto__",
     'require("node:fs")',
   );
-  assert.equal(result.errors.length, 8);
+  const path = "Unknown sheet path";
+  const call = "Unknown or unavailable function";
+  assert.deepEqual(result.errors.map(e => e.message), [
+    path, path, call, call, path, call, "Unknown property: __proto__", call,
+  ]);
 });
 test("rollback nested mutations and declarations", async () => {
   const out = await run(
@@ -30,7 +34,7 @@ test("rollback nested mutations and declarations", async () => {
     "var b=3;hp+=a[0]+b",
   );
   assert.equal(out.attributes[0].value, 9);
-  assert.equal(out.errors.length, 1);
+  assert.deepEqual(out.errors.map(e => e.message), ["Loop limit"]);
 });
 test("later features run after individual resource limit failures", async () => {
   const out = await run(
@@ -39,7 +43,9 @@ test("later features run after individual resource limit failures", async () => 
     "x".repeat(33000),
     "hp=1",
   );
-  assert.equal(out.errors.length, 3);
+  assert.deepEqual(out.errors.map(e => e.message), [
+    "Recursion limit", "String limit", "Source exceeds 32 KiB",
+  ]);
   assert.equal(out.attributes[0].value, 1);
 });
 test("oversized worker input is rejected", async () => {

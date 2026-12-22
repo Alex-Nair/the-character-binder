@@ -33,14 +33,16 @@ test("read only, ordered errors and fallback", async () => {
   const out = await run(
     "{power++} {append(global.arr,2)} {privateName} {length(global.arr)}",
   );
-  assert.equal(out.errors.length, 3);
+  assert.deepEqual(out.errors.map(e => e.message), [
+    "Expected one expression", "Read-only expression", "Unknown reference: privateName",
+  ]);
   assert.equal(
     out.features[0].description,
     "{power++} {append(global.arr,2)} {privateName} 1",
   );
 });
 test("multiline expressions are refused", async () =>
-  assert.equal((await run("{power\n+1}")).errors.length, 1));
+  assert.equal((await run("{power\n+1}")).errors[0].message, "Expected } on the same line"));
 test("escaped line breaks still end inline expressions", async () => {
   for (const newline of ["\n", "\r"]) {
     const source = '{"a\\' + newline + 'b"} {power}';

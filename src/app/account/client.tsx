@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { CheckCircle, LogOut, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,15 +19,15 @@ const titles = {
   delete: "Confirm account deletion",
 };
 const descriptions = {
-  username: "Choose a new username for your account.",
-  email: "Enter the new email address you’ll use to log in.",
-  password: "Changing your password signs you out on other devices.",
+  username: "Choose a username with 3 to 100 characters.",
+  email: "Enter your current password and a new email address of up to 100 characters.",
+  password: "Use 15 to 256 characters. We check for common and compromised passwords. Changing your password signs you out on other devices.",
   logout: "You can log back in at any time.",
   warning: "This permanently deletes your account, characters, blueprints and parties. You cannot undo this.",
   delete: "Enter your username and password to confirm deletion.",
 };
 const fields = {
-  username: ["username"], email: ["email"], password: ["current", "password"],
+  username: ["username"], email: ["current", "email"], password: ["current", "password"],
   delete: ["username", "current"], warning: [], logout: [],
 } as const;
 
@@ -36,7 +36,24 @@ export default function AccountClient({ username, email }: { username: string; e
   const [errors, setErrors] = useState<Errors>({});
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
   const values = { username, email, password: "*****" };
+
+  // Next.js can hide this route without unmounting it, even across redirects.
+  useLayoutEffect(() => {
+    function clear() {
+      formRef.current?.reset();
+      setMode(null);
+      setErrors({});
+      setNotice("");
+      setPending(false);
+    }
+    window.addEventListener("pagehide", clear);
+    return () => {
+      window.removeEventListener("pagehide", clear);
+      clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (!notice) return;
@@ -55,6 +72,8 @@ export default function AccountClient({ username, email }: { username: string; e
     if (!mode || pending) return;
     if (mode === "warning") return open("delete");
     const data = new FormData(event.currentTarget);
+    // Deletion redirects on success, so don't leave credentials in the DOM.
+    if (mode === "delete") event.currentTarget.reset();
     setPending(true);
     try {
       if (mode === "logout") return await logout();
@@ -99,7 +118,7 @@ export default function AccountClient({ username, email }: { username: string; e
         {mode && <DialogContent key={mode} showCloseButton={!pending}>
           <DialogTitle>{titles[mode]}</DialogTitle>
           <DialogDescription>{descriptions[mode]}</DialogDescription>
-          <form noValidate method="post" className="space-y-5" onSubmit={submit}>
+          <form ref={formRef} noValidate method="post" className="space-y-5" onSubmit={submit}>
             {fields[mode].map(key => {
               const secret = key === "password" || key === "current";
               const label = key === "current" ? "Current password" : mode === "delete" ? "Username" : "New " + key;

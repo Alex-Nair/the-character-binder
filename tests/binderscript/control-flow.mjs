@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Runtime } from "../../src/lib/binderscript/interpreter.mjs";
-test("shared declarations and locals", () => {
+test("switch selects default when no case matches", () => {
+  const r = new Runtime();
+  r.run("var a=0;switch(3){case 2:a=1;break;default:a=2}");
+  assert.equal(r.scopes[0].get("a"), 2);
+});
+test("functions read declarations from an earlier run", () => {
   const r = new Runtime();
   r.run("var base=2; function square(x){return x*x}");
   r.run("global var result=square(base)");
@@ -29,12 +34,12 @@ test("do-while runs once with a false condition", () => {
 });
 test("unbounded recursion unwinds the call stack", () => {
   const r = new Runtime();
-  assert.throws(() => r.run("function f(){return f()} f()"), /Recursion/);
+  assert.throws(() => r.run("function f(){return f()} f()"), /Recursion limit/);
   assert.equal(r.depth, 0);
 });
 test("an infinite loop unwinds its scope", () => {
   const r = new Runtime();
-  assert.throws(() => r.run("while(true){}"), /Loop/);
+  assert.throws(() => r.run("while(true){}"), /Loop limit/);
   r.run("var ok=true");
   assert.equal(r.scopes[0].get("ok"), true);
 });

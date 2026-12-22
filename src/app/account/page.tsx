@@ -1,14 +1,15 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { get_account } from "@/lib/account";
+import { getSession } from "@/lib/account";
 import AccountClient from "./client";
 
 export const metadata = { title: "Account | The Character Binder" };
 
 async function Account() {
-  const account = await get_account();
-  if (!account) redirect("/login");
-  return <AccountClient {...account} />;
+  const session = await getSession();
+  if (!session) redirect("/login");
+  const { id, name, email } = session.user;
+  return <AccountClient key={id} username={name} email={email} />;
 }
 
 export default function AccountPage() {

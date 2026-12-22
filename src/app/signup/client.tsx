@@ -10,14 +10,14 @@ export default function SignupClient() {
       title="Signup"
       validate={validateSignup}
       fields={[
-        { name: "username", label: "Username", type: "text", autoComplete: "username" },
-        { name: "email", label: "Email", type: "email", autoComplete: "email" },
+        { name: "username", label: "Username", type: "text", autoComplete: "username", hint: "3 to 100 characters." },
+        { name: "email", label: "Email", type: "email", autoComplete: "email", hint: "Up to 100 characters." },
         {
           name: "password",
           label: "Password",
           type: "password",
           autoComplete: "new-password",
-          hint: "Use 8 or more characters with uppercase and lowercase letters, a number, and a symbol.",
+          hint: "Use 15 to 256 characters.",
         },
       ]}
     >

@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  serverExternalPackages: ["@node-rs/argon2"],
   outputFileTracingIncludes: { "/*": ["./src/lib/binderscript/*.mjs"] },
   cacheComponents: true,
   partialPrefetching: true,

@@ -1,15 +1,17 @@
 "use server";
 
-import { and, eq, exists, ne } from "drizzle-orm";
+import { and, eq, exists } from "drizzle-orm";
+import { headers } from "next/headers";
+import { rotatePassword, verifiedCredential } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
-import { accounts, sessions, users } from "@/db/schema";
+import { accounts, users } from "@/db/schema";
 import { getSession } from "@/lib/account";
 import { allowAttempt, retryMessage } from "@/lib/auth-limit";
 import { emailPattern } from "@/lib/email";
 import { logout } from "@/lib/logout";
-import { hashPassword, newPasswordError, verifyPassword } from "@/lib/password";
+import { breachError, newPasswordError } from "@/lib/password";
 import { findUser } from "@/lib/users";
 
 export type Operation = "username" | "email" | "password" | "delete";
@@ -27,6 +29,15 @@ export async function changeAccount(operation: Operation, data: FormData): Promi
   };
   const errors: Errors = {};
   const stale = { form: "Account details changed. Refresh and try again." };
+  const current = read("current");
+  let hash: string | null = null;
+  if (operation === "email" || operation === "password" || operation === "delete") {
+    hash = await verifiedCredential(db, id, current);
+    if (!hash) return { current: "Incorrect password." };
+  }
+  const unchanged = hash ? exists(db.select({ id: accounts.id }).from(accounts).where(and(
+    eq(accounts.userId, id), eq(accounts.providerId, "credential"), eq(accounts.password, hash),
+  ))) : undefined;
 
   if (operation === "username" || operation === "email") {
     const isName = operation === "username";
@@ -34,6 +45,7 @@ export async function changeAccount(operation: Operation, data: FormData): Promi
       return { email: "Changing a verified email requires email confirmation, which is not configured." };
     }
     const value = read(operation).trim();
+    if (Array.from(value).length > 100) return { [operation]: "Use at most 100 characters." };
     const old = isName ? session.user.name : session.user.email;
     const taken = { [operation]: isName ? "That username is already taken." : "That email is already registered." };
     if (isName && Array.from(value).length < 3) return { username: "Use at least 3 characters." };
@@ -47,20 +59,13 @@ export async function changeAccount(operation: Operation, data: FormData): Promi
       const rows = await db.update(users)
         .set(isName ? { username: value } : { email: value.toLowerCase(), emailVerified: false })
         .where(and(eq(users.id, id), eq(users[operation], old),
-          isName ? undefined : eq(users.emailVerified, false))).returning({ id: users.id });
+          unchanged, isName ? undefined : eq(users.emailVerified, false))).returning({ id: users.id });
       if (!rows.length) return stale;
     } catch (error) {
       if (await findUser(operation, value)) return taken;
       throw error;
     }
   } else if (operation === "password" || operation === "delete") {
-    const current = read("current");
-    const [credential] = await db.select({ hash: accounts.password }).from(accounts)
-      .where(and(eq(accounts.userId, id), eq(accounts.providerId, "credential")));
-    const hash = credential?.hash;
-    if (!hash || !await verifyPassword({ password: current, hash })) {
-      errors.current = "Incorrect password.";
-    }
     if (operation === "delete") {
       if (read("username") !== session.user.name) errors.username = "Enter your exact username.";
     } else {
@@ -74,22 +79,18 @@ export async function changeAccount(operation: Operation, data: FormData): Promi
     if (!hash || Object.keys(errors).length) return errors;
 
     // Match the verified hash again at write time in case another session changed it.
-    const matches = and(eq(accounts.userId, id), eq(accounts.providerId, "credential"), eq(accounts.password, hash));
     if (operation === "delete") {
       const deleted = await db.delete(users).where(and(
         eq(users.id, id), eq(users.username, session.user.name),
-        exists(db.select({ id: accounts.id }).from(accounts).where(matches)),
+        unchanged,
       )).returning({ id: users.id });
       if (!deleted.length) return stale;
       return logout();
     }
-    const password = await hashPassword(read("password"));
-    const changed = await db.transaction(async tx => {
-      const rows = await tx.update(accounts).set({ password }).where(matches).returning({ id: accounts.id });
-      if (!rows.length) return false;
-      await tx.delete(sessions).where(and(eq(sessions.userId, id), ne(sessions.id, Number(session.session.id))));
-      return true;
-    });
+    const password = read("password");
+    const breach = await breachError(password);
+    if (breach) return { password: breach };
+    const changed = await rotatePassword(db, await headers(), id, hash, current, password);
     if (!changed) return stale;
   } else {
     return { form: "Invalid operation." };

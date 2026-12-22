@@ -27,6 +27,10 @@ export function builtins(r) {
   add("sum", 1, sum);
   add("average", 1, (v) => sum(v) / v.length);
   add("number", 1, (x) => Number(r.str(x)));
+  add("int", 1, (x) => {
+    const value = typeof x === "string" ? map.get("number")(x) : x;
+    return map.get("number")(map.get("round")(value));
+  });
   add("string", 1, (x) => r.str(x));
   add("boolean", 1, (x) => Boolean(x));
   add("type", 1, (x) =>

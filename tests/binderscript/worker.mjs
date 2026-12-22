@@ -53,7 +53,7 @@ test("interpolation stops across fields after the sheet output limit", async () 
   assert.equal(out.features[0].subtitle, subtitle);
   assert.equal(out.features[0].description, "{1+1}");
 });
-test("cross-feature rollback and nested calls", async () => {
+test("failed features restore shared list aliases before the next call", async () => {
   const result = await calculate(
     "function add(a,b){return a+b} var l=[1];global var item=l",
     "append(l,2);x=1/0",
@@ -61,6 +61,7 @@ test("cross-feature rollback and nested calls", async () => {
     "bad()",
   );
   assert.equal(result.attributes[0].value, 2);
+  assert.deepEqual(result.errors.map(e => e.message), ["Division by zero", "Unknown or unavailable function"]);
   assert.deepEqual(
     result.errors.map((e) => e.name),
     ["Feature 1", "Feature 3"],
@@ -74,7 +75,10 @@ test("reject malicious-looking JS, stack and allocation stress", async () => {
     "x=" + "-".repeat(4000) + "1",
     "x=3",
   );
-  assert.equal(out.errors.length, 4);
+  assert.deepEqual(out.errors.map(e => e.message), [
+    "Unknown or unavailable function", "Expected newline or semicolon",
+    "Collection limit", "Expected expression",
+  ]);
   assert.equal(out.attributes[0].value, 3);
 });
 test("no dynamic JS evaluation in interpolated data", async () => {

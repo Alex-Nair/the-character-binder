@@ -52,32 +52,40 @@ test("two dice plus a modifier stay in range", async () => {
   const v = (await run("health=roll(2d6 + 2)")).changes[0].value;
   assert(v >= 4 && v <= 14 && Number.isInteger(v));
 });
-test("events reject protected writes and discard earlier changes", async () => {
-  for (const expr of [
-    "str++",
-    "health.max=40",
-    "health.hidden=true",
-    "this.hidden=true",
-    "sheet.name=42",
-    "while(true){}",
-    "random(4,1)",
-    "roll(500d6)",
-    'roll("1d6 + process.exit()")',
+test("false boolean parameters select the false branch", async () => {
+  const out = await run("param hit: boolean\nhealth=hit ? 1 : 2", [["false"]]);
+  assert.deepEqual(out.changes, [{ id: 1, value: 2 }]);
+});
+test("failed events discard earlier changes", async () => {
+  const stat = /Events can only change statistic values$/;
+  for (const [expr, reason] of [
+    ["str++", stat],
+    ["health.max=40", stat],
+    ["health.hidden=true", stat],
+    ["this.hidden=true", /Read-only sheet property$/],
+    ["sheet.name=42", /Read-only sheet property$/],
+    ["while(true){}", /Loop limit$/],
+    ["random(4,1)", /Expected ordered integer bounds$/],
+    ["roll(500d6)", /Dice limit: 200 dice per event/],
+    ['roll("1d6 + process.exit()")', /Expected a dice expression/],
   ]) {
     const out = await run("health++;" + expr);
-    assert(out.error, expr);
-    assert(!out.changes);
+    assert.match(out.error, reason, expr);
+    assert.equal(out.changes, undefined, expr);
   }
 });
-test("invalid or duplicate parameters", async () => {
-  for (const [code, args] of [
-    ["param a: dictionary", []],
-    ["param a: number", [["Infinity"]]],
-    ["param a: list", [Array(513).fill("X")]],
-    ["param a: string\nparam a: string", []],
-    ["param a: boolean", [["yes"]]],
+test("duplicate parameters fail at the second declaration", async () => {
+  const out = await run("param a: string\nparam a: string", [["one"], ["two"]]);
+  assert.match(out.error, /^Line 2: Expected a unique parameter/);
+});
+test("invalid parameter types and values", async () => {
+  for (const [code, args, reason] of [
+    ["param a: dictionary", [], /^Line 1: Expected a unique parameter/],
+    ["param a: number", [["Infinity"]], /Expected a number/],
+    ["param a: list", [Array(513).fill("X")], /Invalid parameter: a/],
+    ["param a: boolean", [["yes"]], /Expected a boolean/],
   ])
-    assert((await run(code, args)).error);
+    assert.match((await run(code, args)).error, reason, code);
 });
 test("features cannot roll dice or modify statistic values", async () => {
   for (const expr of [
@@ -92,6 +100,8 @@ test("features cannot roll dice or modify statistic values", async () => {
         { id: 1, name: "Test", functionCode: expr, activationState: "ENABLED" },
       ],
     });
-    assert.equal(out.errors.length, 1);
+    const reason = expr === "health.value++"
+      ? "Statistic values are read-only" : "Unknown or unavailable function";
+    assert.deepEqual(out.errors.map(e => e.message), [reason], expr);
   }
 });

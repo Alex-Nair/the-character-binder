@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getAuth } from "@/lib/auth";
 import { allowAttempt, retryMessage } from "@/lib/auth-limit";
-import { newPasswordError } from "@/lib/password";
+import { breachError, newPasswordError } from "@/lib/password";
 import { findUser } from "@/lib/users";
 
 import { emailPattern } from "@/lib/email";
@@ -24,9 +24,12 @@ export async function validateSignup(data: FormData) {
   }
 
   if (username.includes("@")) errors.username = "Usernames cannot contain @.";
+  if (Array.from(username).length > 100) errors.username = "Use at most 100 characters.";
 
   if (!email) {
     errors.email = "Enter your email.";
+  } else if (email.length > 100) {
+    errors.email = "Use at most 100 characters.";
   } else if (!emailPattern.test(email)) {
     errors.email = "Enter a valid email address.";
   }
@@ -44,6 +47,8 @@ export async function validateSignup(data: FormData) {
 
   if (!allowAttempt("signup", email)) return { email: retryMessage };
   if (await checkDuplicates()) return errors;
+  const breach = await breachError(password);
+  if (breach) return { password: breach };
   const auth = await getAuth();
   try {
     await auth.api.signUpEmail({

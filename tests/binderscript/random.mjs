@@ -38,7 +38,9 @@ for (const [expression, start, integer] of [
   ["roll(1d6)", 1, true],
   ['roll("1d6")', 1, true],
 ]) {
-  test(expression + " live draws cover six roughly balanced bins", () => {
+  test(expression + " evenly spaced draws map equally to all six bins", t => {
+    let index = 0;
+    t.mock.method(Math, "random", () => (index++ + 0.5) / 1200);
     const bins = Array(6).fill(0);
     for (let i = 0; i < 1200; i++) {
       const value = draw(expression);
@@ -46,8 +48,6 @@ for (const [expression, start, integer] of [
       if (integer) assert.ok(Number.isInteger(value));
       bins[Math.floor(value - start)]++;
     }
-    // Expect 200 per bin. Wide bounds detect gross bias without testing tiny fluctuations.
-    for (const count of bins)
-      assert.ok(count >= 100 && count <= 300, JSON.stringify(bins));
+    assert.deepEqual(bins, [200, 200, 200, 200, 200, 200]);
   });
 }
