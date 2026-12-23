@@ -1,6 +1,10 @@
 "use client";
 import { useState, useLayoutEffect, useRef, type SubmitEvent } from "react";
 import { unstable_rethrow } from "next/navigation";
+import { DownloadBackup } from "./backup";
+import { MigrationDialog } from "./migration";
+import { CreateForm } from "./library";
+import { copySheet } from "@/lib/sheet/transfer-actions";
 import { Settings, Plus, EyeOff, CircleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,6 +36,8 @@ import { EventTest, type Preview, type Tester } from "./event-test";
 type Mode =
   | "Add"
   | "Settings"
+  | "Clone"
+  | "Convert"
   | "Share"
   | "Warning"
   | "Destroy"
@@ -59,6 +65,7 @@ export function SheetEditor({
   const blueprint = initial.sheet.isBlueprint;
   const noun = blueprint ? "blueprint" : "character";
   const settings = blueprint ? "Blueprint settings" : "Character settings";
+  const [migrating, setMigrating] = useState(false);
   const [preview, setPreview] = useState<Preview>();
   const [data, setData] = useState(initial);
   const [previous, setPrevious] = useState(initial);
@@ -101,6 +108,7 @@ export function SheetEditor({
       );
   const { mode, kind, row } = modal ?? {};
   function open(next: Modal | null) {
+    setMigrating(false);
     setModal(next ? { openedAt: sheet.revision, ...next } : null);
     setError("");
   }
@@ -222,48 +230,51 @@ export function SheetEditor({
       : kind === "Category" || kind === "Section"
         ? row?.name
         : null;
+  const cloneTitle = blueprint ? "Clone Blueprint" : "Clone Character";
   const title =
-    mode === "Execute"
-      ? "Execute " + row?.name
-      : mode === "EventError"
-        ? error
-          ? "Event failed"
-          : "Event result"
-        : mode === "Errors"
-          ? "BinderScript messages"
-          : mode === "Edit"
-            ? (row ? "Edit " : "New ") + kind
-            : mode === "Value"
-              ? row?.name
-              : mode === "Delete"
-                ? "Delete " + kind + "?"
-                : mode === "Warning"
-                  ? "Delete this " + noun + "?"
-                  : mode === "Destroy"
-                    ? "Confirm " + noun + " deletion"
-                    : mode === "Share"
-                      ? "Manage access"
-                      : mode === "Hidden"
-                        ? "Hidden entries"
-                        : mode === "Add"
-                          ? "Add to sheet"
-                          : settings;
+    mode === "Clone"
+      ? cloneTitle
+      : mode === "Convert"
+        ? "Convert to Blueprint"
+        : mode === "Execute"
+          ? "Execute " + row?.name
+          : mode === "EventError"
+            ? error
+              ? "Event failed"
+              : "Event result"
+            : mode === "Errors"
+              ? "BinderScript messages"
+              : mode === "Edit"
+                ? (row ? "Edit " : "New ") + kind
+                : mode === "Value"
+                  ? row?.name
+                  : mode === "Delete"
+                    ? "Delete " + kind + "?"
+                    : mode === "Warning"
+                      ? "Delete this " + noun + "?"
+                      : mode === "Destroy"
+                        ? "Confirm " + noun + " deletion"
+                        : mode === "Share"
+                          ? "Manage access"
+                          : mode === "Hidden"
+                            ? "Hidden entries"
+                            : mode === "Add"
+                              ? "Add to sheet"
+                              : settings;
   return (
     <div className="min-w-0 px-4 pt-4 pb-28 sm:px-8">
       <header className="relative flex min-h-10 items-center justify-center px-12">
         <h1 className="text-center text-2xl font-bold wrap-anywhere">
           {sheet.name}
         </h1>
-        {role === "OWNER" && (
-          <Button
-            aria-label={settings}
-            className="absolute right-0"
-            variant="ghost"
-            onClick={() => open({ mode: "Settings" })}
-          >
-            <Settings />
-          </Button>
-        )}
+        <Button
+          aria-label={settings}
+          className="absolute right-0"
+          variant="ghost"
+          onClick={() => open({ mode: "Settings" })}
+        >
+          <Settings />
+        </Button>
       </header>
       <nav
         ref={tabs}
@@ -366,323 +377,403 @@ export function SheetEditor({
         </div>
       )}
       <Dialog
-        open={!!modal && write}
+        open={
+          !!modal &&
+          (write ||
+            mode === "Settings" ||
+            mode === "Clone" ||
+            mode === "Convert")
+        }
         onOpenChange={(v, details) => {
           if (
-            (mode === "Edit" || mode === "Execute") &&
+            (mode === "Edit" ||
+              mode === "Execute" ||
+              mode === "Clone" ||
+              mode === "Convert") &&
             details.reason !== "close-press"
           )
             return;
           if (!v && !busy) open(null);
         }}
       >
-        {modal && write && (
-          <DialogContent
-            key={mode + String(kind) + revision}
-            showCloseButton={!busy}
-            className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
-          >
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription
-              className={deleting || mode === "Warning" ? "" : "sr-only"}
+        {modal &&
+          (write ||
+            mode === "Settings" ||
+            mode === "Clone" ||
+            mode === "Convert") && (
+            <DialogContent
+              key={mode + String(kind) + revision}
+              showCloseButton={!busy}
+              className="max-h-[90dvh] overflow-y-auto sm:max-w-lg"
             >
-              {deleting || mode === "Warning"
-                ? "This permanently deletes " +
-                  (row?.name ?? sheet.name) +
-                  " and everything inside it. This cannot be undone."
-                : sheet.name}
-            </DialogDescription>
-            {mode === "EventError" ? (
-              <>
-                {eventLogs.map((message, i) => (
-                  <p
-                    key={i}
-                    className="whitespace-pre-wrap wrap-anywhere text-white"
-                  >
-                    {message}
-                  </p>
-                ))}
-                {error ? (
-                  <>
-                    <p role="alert" className="text-destructive">
-                      {error}
-                    </p>
-                    <Button
-                      onClick={() => open({ mode: "Execute", kind, row })}
-                    >
-                      Try again
-                    </Button>
-                  </>
-                ) : (
-                  <Button onClick={() => open(null)}>Done</Button>
-                )}
-              </>
-            ) : mode === "Errors" ? (
-              <ol className="divide-y wrap-anywhere">
-                {data.messages.map((issue, index) => (
-                  <li key={index} className="space-y-1 py-3">
-                    <strong>{issue.name}</strong>
-                    <p className="text-xs text-muted-foreground">
-                      Line {issue.line}, column {issue.column}
-                    </p>
+              <DialogTitle>{title}</DialogTitle>
+              <DialogDescription
+                className={deleting || mode === "Warning" ? "" : "sr-only"}
+              >
+                {deleting || mode === "Warning"
+                  ? "This permanently deletes " +
+                    (row?.name ?? sheet.name) +
+                    " and everything inside it. This cannot be undone."
+                  : sheet.name}
+              </DialogDescription>
+              {mode === "EventError" ? (
+                <>
+                  {eventLogs.map((message, i) => (
                     <p
-                      className={
-                        "log" in issue && issue.log
-                          ? "whitespace-pre-wrap text-white"
-                          : "text-amber-300"
-                      }
+                      key={i}
+                      className="whitespace-pre-wrap wrap-anywhere text-white"
                     >
-                      {issue.message}
+                      {message}
                     </p>
-                  </li>
-                ))}
-              </ol>
-            ) : mode === "Add" ? (
-              kinds.map((k) => (
-                <Button
-                  key={k}
-                  variant="outline"
-                  disabled={
-                    k !== "Category" &&
-                    ((blueprint ? !data.Category.length : !category) ||
-                      (k !== "Section" && !sections.length))
-                  }
-                  onClick={() => open({ mode: "Edit", kind: k })}
-                >
-                  {k}
-                </Button>
-              ))
-            ) : mode === "Hidden" ? (
-              hidden.map((h) => (
-                <Button
-                  key={
-                    ("value" in h
-                      ? "s"
-                      : "identifier" in h
-                        ? "v"
-                        : "activationState" in h
-                          ? "f"
-                          : "e") + h.id
-                  }
-                  variant="outline"
-                  onClick={() =>
-                    edit(
-                      "value" in h
-                        ? "Statistic"
+                  ))}
+                  {error ? (
+                    <>
+                      <p role="alert" className="text-destructive">
+                        {error}
+                      </p>
+                      <Button
+                        onClick={() => open({ mode: "Execute", kind, row })}
+                      >
+                        Try again
+                      </Button>
+                    </>
+                  ) : (
+                    <Button onClick={() => open(null)}>Done</Button>
+                  )}
+                </>
+              ) : mode === "Errors" ? (
+                <ol className="divide-y wrap-anywhere">
+                  {data.messages.map((issue, index) => (
+                    <li key={index} className="space-y-1 py-3">
+                      <strong>{issue.name}</strong>
+                      <p className="text-xs text-muted-foreground">
+                        Line {issue.line}, column {issue.column}
+                      </p>
+                      <p
+                        className={
+                          "log" in issue && issue.log
+                            ? "whitespace-pre-wrap text-white"
+                            : "text-amber-300"
+                        }
+                      >
+                        {issue.message}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              ) : mode === "Add" ? (
+                kinds.map((k) => (
+                  <Button
+                    key={k}
+                    variant="outline"
+                    disabled={
+                      k !== "Category" &&
+                      ((blueprint ? !data.Category.length : !category) ||
+                        (k !== "Section" && !sections.length))
+                    }
+                    onClick={() => open({ mode: "Edit", kind: k })}
+                  >
+                    {k}
+                  </Button>
+                ))
+              ) : mode === "Hidden" ? (
+                hidden.map((h) => (
+                  <Button
+                    key={
+                      ("value" in h
+                        ? "s"
                         : "identifier" in h
-                          ? "Variable"
+                          ? "v"
                           : "activationState" in h
-                            ? "Feature"
-                            : "Event",
-                      h,
+                            ? "f"
+                            : "e") + h.id
+                    }
+                    variant="outline"
+                    onClick={() =>
+                      edit(
+                        "value" in h
+                          ? "Statistic"
+                          : "identifier" in h
+                            ? "Variable"
+                            : "activationState" in h
+                              ? "Feature"
+                              : "Event",
+                        h,
+                      )
+                    }
+                  >
+                    {"value" in h
+                      ? "Statistic"
+                      : "identifier" in h
+                        ? "Variable"
+                        : "activationState" in h
+                          ? "Feature"
+                          : "Event"}{" "}
+                    · {h.name}
+                  </Button>
+                ))
+              ) : mode === "Clone" || mode === "Convert" ? (
+                <CreateForm
+                  kind={
+                    blueprint || mode === "Convert" ? "Blueprint" : "Character"
+                  }
+                  initial={{
+                    name:
+                      mode === "Clone"
+                        ? sheet.name + " (Copy)"
+                        : (sheet.system ?? ""),
+                    system: sheet.system,
+                    image: sheet.image,
+                  }}
+                  cancel={() => open({ mode: "Settings" })}
+                  create={(form) =>
+                    copySheet(
+                      sheet.id,
+                      mode === "Clone" ? "clone" : "convert",
+                      form,
                     )
                   }
-                >
-                  {"value" in h
-                    ? "Statistic"
-                    : "identifier" in h
-                      ? "Variable"
-                      : "activationState" in h
-                        ? "Feature"
-                        : "Event"}{" "}
-                  · {h.name}
-                </Button>
-              ))
-            ) : mode === "Settings" ? (
-              <>
-                <Button onClick={() => open({ mode: "Share" })}>
-                  Manage access
-                </Button>
+                />
+              ) : mode === "Settings" ? (
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={() => open({ mode: "Clone" })}
+                  >
+                    {cloneTitle}
+                  </Button>
+                  {!blueprint && (
+                    <Button
+                      variant="outline"
+                      onClick={() => open({ mode: "Convert" })}
+                    >
+                      Convert to Blueprint
+                    </Button>
+                  )}
+                  <DownloadBackup sheet={sheet} />
+                  {role === "OWNER" && (
+                    <>
+                      <Button onClick={() => open({ mode: "Share" })}>
+                        Manage access
+                      </Button>
+                      <Button
+                        variant="destructive"
+                        onClick={() => open({ mode: "Warning" })}
+                      >
+                        Delete {noun}
+                      </Button>
+                    </>
+                  )}
+                </>
+              ) : mode === "Warning" ? (
                 <Button
                   variant="destructive"
-                  onClick={() => open({ mode: "Warning" })}
+                  onClick={() => open({ mode: "Destroy" })}
                 >
-                  Delete {noun}
+                  Continue
                 </Button>
-              </>
-            ) : mode === "Warning" ? (
-              <Button
-                variant="destructive"
-                onClick={() => open({ mode: "Destroy" })}
-              >
-                Continue
-              </Button>
-            ) : (
-              <form
-                ref={editor}
-                className="space-y-4"
-                onSubmit={submit}
-                onInput={(event) => {
-                  if (event.target instanceof HTMLElement) {
-                    event.target.removeAttribute("aria-invalid");
-                    event.target.removeAttribute("aria-describedby");
-                  }
-                  setError("");
-                }}
-              >
-                {mode === "Execute" && row && "functionCode" in row && (
-                  <EventInputs source={row.functionCode} />
-                )}
-                {mode === "Edit" && kind && (
-                  <Editor
-                    categories={blueprint ? data.Category : undefined}
-                    kind={kind}
-                    row={row}
-                    sections={sections}
-                  />
-                )}
-                {deleting && confirmName && (
-                  <Field label={"Type “" + confirmName + "” to confirm"}>
-                    <Input required name="confirm" autoComplete="off" />
-                  </Field>
-                )}
-                {mode === "Value" && row && "value" in row && (
-                  <>
-                    <Field label="Operation">
-                      <select name="mode" className={control}>
-                        <option>Set</option>
-                        <option>Add</option>
-                        <option>Subtract</option>
-                      </select>
+              ) : (
+                <form
+                  ref={editor}
+                  className="space-y-4"
+                  onSubmit={submit}
+                  onInput={(event) => {
+                    if (event.target instanceof HTMLElement) {
+                      event.target.removeAttribute("aria-invalid");
+                      event.target.removeAttribute("aria-describedby");
+                    }
+                    setError("");
+                  }}
+                >
+                  {mode === "Execute" && row && "functionCode" in row && (
+                    <EventInputs source={row.functionCode} />
+                  )}
+                  {mode === "Edit" && kind && (
+                    <Editor
+                      categories={blueprint ? data.Category : undefined}
+                      kind={kind}
+                      row={row}
+                      sections={sections}
+                    />
+                  )}
+                  {deleting && confirmName && (
+                    <Field label={"Type “" + confirmName + "” to confirm"}>
+                      <Input required name="confirm" autoComplete="off" />
                     </Field>
-                    <Field
-                      label={
-                        row.type === "PERCENTAGE"
-                          ? "Value (0–100%)"
-                          : row.hasMaximum
-                            ? "Value (0–" + row.maximum + ")"
-                            : "Value"
-                      }
-                    >
-                      <Input
-                        required
-                        name="value"
-                        type="number"
-                        step="any"
-                        min={row.hasMaximum ? 0 : undefined}
-                        defaultValue={
+                  )}
+                  {mode === "Value" && row && "value" in row && (
+                    <>
+                      <Field label="Operation">
+                        <select name="mode" className={control}>
+                          <option>Set</option>
+                          <option>Add</option>
+                          <option>Subtract</option>
+                        </select>
+                      </Field>
+                      <Field
+                        label={
                           row.type === "PERCENTAGE"
-                            ? row.maximum > 0
-                              ? (row.value / row.maximum) * 100
-                              : 0
-                            : row.value
+                            ? "Value (0–100%)"
+                            : row.hasMaximum
+                              ? "Value (0–" + row.maximum + ")"
+                              : "Value"
                         }
-                      />
-                    </Field>
-                  </>
-                )}
-                {mode === "Share" && (
-                  <>
-                    {[false, true].map((write) => (
-                      <div key={String(write)}>
-                        <h3 className="font-semibold">
-                          {write ? "Writers" : "Readers"}
-                        </h3>
-                        {data.access
-                          .filter((a) => a.write === write)
-                          .map((a) => (
-                            <div
-                              key={a.id}
-                              className="flex items-center justify-between gap-2 border-b py-1"
-                            >
-                              <span className="wrap-anywhere">{a.name}</span>
-                              <Button
-                                type="button"
-                                disabled={busy}
-                                variant="ghost"
-                                className="text-destructive"
-                                onClick={() => {
-                                  const form = new FormData();
-                                  form.set("action", "remove");
-                                  form.set("user", String(a.id));
-                                  void save(form, true);
-                                }}
+                      >
+                        <Input
+                          required
+                          name="value"
+                          type="number"
+                          step="any"
+                          min={row.hasMaximum ? 0 : undefined}
+                          defaultValue={
+                            row.type === "PERCENTAGE"
+                              ? row.maximum > 0
+                                ? (row.value / row.maximum) * 100
+                                : 0
+                              : row.value
+                          }
+                        />
+                      </Field>
+                    </>
+                  )}
+                  {mode === "Share" && (
+                    <>
+                      {[false, true].map((write) => (
+                        <div key={String(write)}>
+                          <h3 className="font-semibold">
+                            {write ? "Writers" : "Readers"}
+                          </h3>
+                          {data.access
+                            .filter((a) => a.write === write)
+                            .map((a) => (
+                              <div
+                                key={a.id}
+                                className="flex items-center justify-between gap-2 border-b py-1"
                               >
-                                Remove
-                              </Button>
-                            </div>
-                          ))}
-                      </div>
-                    ))}
-                    <Field label="Username">
-                      <Input required name="username" />
-                    </Field>
-                    <Check name="writeAccess" label="Write access" />
-                  </>
-                )}
-                {error && (
-                  <p id="sheet-error" role="alert" className="text-destructive">
-                    {error}
-                  </p>
-                )}
-                {mode === "Edit" && kind === "Event" && row && (
-                  <Button
-                    type="button"
-                    disabled={busy}
-                    variant="outline"
-                    onClick={() => {
-                      if (blueprint && editor.current) {
-                        const draft = new FormData(editor.current);
-                        setPreview({
-                          id: row.id,
-                          name: row.name,
-                          source: String(draft.get("functionCode") ?? ""),
-                          draft: true,
-                        });
-                      } else open({ mode: "Execute", kind, row });
-                    }}
-                  >
-                    {blueprint ? "Test Event" : "Execute saved event"}
-                  </Button>
-                )}
-                <DialogFooter>
-                  {mode === "Edit" && row && (
+                                <span className="wrap-anywhere">{a.name}</span>
+                                <Button
+                                  type="button"
+                                  disabled={busy}
+                                  variant="ghost"
+                                  className="text-destructive"
+                                  onClick={() => {
+                                    const form = new FormData();
+                                    form.set("action", "remove");
+                                    form.set("user", String(a.id));
+                                    void save(form, true);
+                                  }}
+                                >
+                                  Remove
+                                </Button>
+                              </div>
+                            ))}
+                        </div>
+                      ))}
+                      <Field label="Username">
+                        <Input required name="username" />
+                      </Field>
+                      <Check name="writeAccess" label="Write access" />
+                    </>
+                  )}
+                  {error && (
+                    <p
+                      id="sheet-error"
+                      role="alert"
+                      className="text-destructive"
+                    >
+                      {error}
+                    </p>
+                  )}
+                  {mode === "Edit" && kind === "Event" && row && (
                     <Button
                       type="button"
                       disabled={busy}
-                      variant="destructive"
-                      className="mr-auto"
-                      onClick={() => open({ ...modal, mode: "Delete" })}
+                      variant="outline"
+                      onClick={() => {
+                        if (blueprint && editor.current) {
+                          const draft = new FormData(editor.current);
+                          setPreview({
+                            id: row.id,
+                            name: row.name,
+                            source: String(draft.get("functionCode") ?? ""),
+                            draft: true,
+                          });
+                        } else open({ mode: "Execute", kind, row });
+                      }}
                     >
-                      Delete
+                      {blueprint ? "Test Event" : "Execute saved event"}
                     </Button>
                   )}
-                  <Button
-                    type="button"
-                    disabled={busy}
-                    variant="outline"
-                    onClick={() => open(null)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    disabled={busy}
-                    className={
-                      mode === "Execute"
-                        ? "bg-emerald-400 text-emerald-950 hover:bg-emerald-300"
-                        : undefined
-                    }
-                    variant={deleting ? "destructive" : "default"}
-                    type="submit"
-                  >
-                    {busy
-                      ? "Saving…"
-                      : deleting
-                        ? "Delete"
-                        : mode === "Execute"
-                          ? "Execute"
-                          : mode === "Share"
-                            ? "Add or update"
-                            : mode === "Edit" && !row
-                              ? "Create"
-                              : "Save"}
-                  </Button>
-                </DialogFooter>
-              </form>
-            )}
-          </DialogContent>
-        )}
+                  <DialogFooter className="flex-wrap">
+                    {!blueprint && mode === "Edit" && row && (
+                      <Button
+                        type="button"
+                        disabled={busy}
+                        variant="outline"
+                        onClick={() => setMigrating(true)}
+                      >
+                        Migrate
+                      </Button>
+                    )}
+                    {mode === "Edit" && row && (
+                      <Button
+                        type="button"
+                        disabled={busy}
+                        variant="destructive"
+                        className="mr-auto"
+                        onClick={() => open({ ...modal, mode: "Delete" })}
+                      >
+                        Delete
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      disabled={busy}
+                      variant="outline"
+                      onClick={() => open(null)}
+                    >
+                      Cancel
+                    </Button>
+                    <Button
+                      disabled={busy}
+                      className={
+                        mode === "Execute"
+                          ? "bg-emerald-400 text-emerald-950 hover:bg-emerald-300"
+                          : undefined
+                      }
+                      variant={deleting ? "destructive" : "default"}
+                      type="submit"
+                    >
+                      {busy
+                        ? "Saving…"
+                        : deleting
+                          ? "Delete"
+                          : mode === "Execute"
+                            ? "Execute"
+                            : mode === "Share"
+                              ? "Add or update"
+                              : mode === "Edit" && !row
+                                ? "Create"
+                                : "Save"}
+                    </Button>
+                  </DialogFooter>
+                </form>
+              )}
+            </DialogContent>
+          )}
       </Dialog>
+      {migrating && write && !blueprint && mode === "Edit" && row && kind && (
+        <MigrationDialog
+          source={{
+            from: sheet.id,
+            id: row.id,
+            kind,
+            revision: modal?.openedAt ?? sheet.revision,
+          }}
+          cancel={() => setMigrating(false)}
+          done={() => open(null)}
+        />
+      )}
       {write && preview && testEvent && (
         <EventTest
           sheetId={sheet.id}
