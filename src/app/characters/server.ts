@@ -1,10 +1,10 @@
 "use server";
 
-import { and, eq, isNotNull, or } from "drizzle-orm";
+import { listSheets } from "@/lib/sheet/list";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
-import { sheetAccess, sheets, users } from "@/db/schema";
+import { insertCharacter } from "@/lib/sheet/create-character";
 import { getSession } from "@/lib/account";
 
 async function requireUserId() {
@@ -16,28 +16,15 @@ async function requireUserId() {
 export async function loadCharacters() {
   const userId = await requireUserId();
   const db = await getDb();
-  const rows = await db.select({
-    id: sheets.id,
-    name: sheets.name,
-    system: sheets.system,
-    image: sheets.image,
-    ownerId: sheets.ownerId,
-    owner: users.username,
-    writeAccess: sheetAccess.writeAccess,
-  }).from(sheets)
-    .innerJoin(users, eq(users.id, sheets.ownerId))
-    .leftJoin(sheetAccess, and(eq(sheetAccess.sheetId, sheets.id), eq(sheetAccess.userId, userId)))
-    .where(and(
-      eq(sheets.isBlueprint, false),
-      or(eq(sheets.ownerId, userId), isNotNull(sheetAccess.userId)),
-    ));
-
-  const alphabet = new Intl.Collator("en", { sensitivity: "base" });
-  rows.sort((a, b) => alphabet.compare(a.name, b.name) || a.id - b.id);
-  return {
-    owned: rows.filter(row => row.ownerId === userId),
-    shared: rows.filter(row => row.ownerId !== userId),
-  };
+  const [characters, templates] = await Promise.all([
+    listSheets(db, userId, "character"),
+    listSheets(db, userId, "blueprint"),
+  ]);
+  const blueprints = [
+    ...templates.owned.map(({ id, name }) => ({ id, name, owner: null })),
+    ...templates.shared.map(({ id, name, owner }) => ({ id, name, owner })),
+  ];
+  return { ...characters, blueprints };
 }
 
 export async function createCharacter(data: FormData) {
@@ -56,10 +43,24 @@ export async function createCharacter(data: FormData) {
     };
   }
 
-  const db = await getDb();
-  const [character] = await db.insert(sheets)
-    .values({ ownerId, name, system, image, isBlueprint: false })
-    .returning({ id: sheets.id });
+  const selected = data.get("blueprintId") ?? "";
+  const unavailable = {
+    blueprintId: "This blueprint is unavailable. Choose another option.",
+  };
+  if (
+    typeof selected !== "string" ||
+    (selected && !/^[1-9]\d*$/.test(selected))
+  )
+    return unavailable;
+  const blueprintId = selected ? Number(selected) : null;
+  if (blueprintId !== null && !Number.isSafeInteger(blueprintId))
+    return unavailable;
+  const character = await insertCharacter(
+    await getDb(),
+    { ownerId, name, system, image },
+    blueprintId,
+  );
+  if (!character) return unavailable;
   revalidatePath("/characters");
   redirect(`/characters/${character.id}`);
 }

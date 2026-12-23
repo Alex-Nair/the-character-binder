@@ -70,9 +70,11 @@ export function Editor({
   kind,
   row,
   sections,
+  categories,
 }: {
   kind: Kind;
   row?: Entry;
+  categories?: Sheet["Category"];
   sections: Sheet["Section"];
 }) {
   const attr = row && "identifier" in row ? row : undefined;
@@ -87,6 +89,23 @@ export function Editor({
   const container = kind === "Category" || kind === "Section";
   return (
     <>
+      {categories && kind === "Section" && (
+        <Field label="Category">
+          <select
+            className={control}
+            name="categoryId"
+            defaultValue={
+              row && "categoryId" in row ? row.categoryId : categories[0]?.id
+            }
+          >
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       {!container && (
         <Field label="Section">
           <select
@@ -98,6 +117,8 @@ export function Editor({
           >
             {sections.map((s) => (
               <option key={s.id} value={s.id}>
+                {categories &&
+                  categories.find((c) => c.id === s.categoryId)?.name + ": "}
                 {s.name}
               </option>
             ))}

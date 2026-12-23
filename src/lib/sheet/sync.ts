@@ -7,7 +7,12 @@ import { original } from "./version";
 
 type Database = Awaited<ReturnType<typeof getDb>>;
 
-export async function checkRevision(db: Database, id: number, user: number) {
+export async function checkRevision(
+  db: Database,
+  id: number,
+  user: number,
+  blueprint = false,
+) {
   const [current] = await db
     .select({
       revision: sheets.revision,
@@ -22,7 +27,7 @@ export async function checkRevision(db: Database, id: number, user: number) {
     .where(
       and(
         eq(sheets.id, id),
-        eq(sheets.isBlueprint, false),
+        eq(sheets.isBlueprint, blueprint),
         or(eq(sheets.ownerId, user), isNotNull(sheetAccess.userId)),
       ),
     );
@@ -37,39 +42,12 @@ export async function checkRevision(db: Database, id: number, user: number) {
 // SQLite has a single writer. Queue sheet transactions before taking its lock,
 // so libSQL's synchronous lock wait can't block a pending worker callback.
 let tail: Promise<void> = Promise.resolve();
-export function writeCharacter(
+export function sheetTransaction<T>(
   db: Database,
-  id: number,
-  user: number,
-  form: FormData,
-  logs: string[],
+  work: (tx: Tx) => Promise<T>,
 ) {
   const write = tail.then(() =>
-    db.transaction(
-      async (tx: Tx) => {
-        const data = await readSheet(tx, id, user, false);
-        if (!data) return null;
-        if (data.role === "READER")
-          throw new Validation("Write access required.");
-        if (form.get("original") !== original(data, form)) {
-          return { conflict: true as const, data };
-        }
-        const created = await mutate(tx, data, form, logs);
-        if (form.get("action") === "destroy") return null;
-        await tx
-          .update(sheets)
-          .set({ revision: sql`${sheets.revision} + 1`, updatedAt: new Date() })
-          .where(eq(sheets.id, id));
-        const updated = await readSheet(tx, id, user, false, true);
-        if (!updated) throw new Validation("Character unavailable.");
-        if (form.get("action") === "execute" && updated.errors.length)
-          throw new Validation(
-            "Event rolled back: " + updated.errors[0].message,
-          );
-        return { conflict: false as const, data: updated, created };
-      },
-      { behavior: "immediate" },
-    ),
+    db.transaction(work, { behavior: "immediate" }),
   );
   tail = write.then(
     () => {},
@@ -77,3 +55,34 @@ export function writeCharacter(
   );
   return write;
 }
+
+export function writeSheet(
+  db: Database,
+  id: number,
+  user: number,
+  form: FormData,
+  logs: string[],
+  blueprint = false,
+) {
+  return sheetTransaction(db, async (tx) => {
+    const data = await readSheet(tx, id, user, blueprint);
+    if (!data) return null;
+    if (data.role === "READER") throw new Validation("Write access required.");
+    if (form.get("original") !== original(data, form)) {
+      return { conflict: true as const, data };
+    }
+    const created = await mutate(tx, data, form, logs);
+    if (form.get("action") === "destroy") return null;
+    await tx
+      .update(sheets)
+      .set({ revision: sql`${sheets.revision} + 1`, updatedAt: new Date() })
+      .where(eq(sheets.id, id));
+    const updated = await readSheet(tx, id, user, blueprint, true);
+    if (!updated) throw new Validation("Sheet unavailable.");
+    if (form.get("action") === "execute" && updated.errors.length)
+      throw new Validation("Event rolled back: " + updated.errors[0].message);
+    return { conflict: false as const, data: updated, created };
+  });
+}
+
+export const writeCharacter = writeSheet;

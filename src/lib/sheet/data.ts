@@ -136,7 +136,7 @@ export async function renderSheet(
   });
   const attrs = new Map(result.attributes.map((a) => [a.identifier, a]));
   const rendered = new Map(result.features.map((f) => [f.id, f]));
-  if (tx && role !== "READER" && !result.errors.length) {
+  if (tx && !sheet.isBlueprint && role !== "READER" && !result.errors.length) {
     for (const stat of stats) {
       const { value, assignedMax } = attrs.get(stat.identifier)!;
       // A placeholder maximum must not erase saved resources during unrelated edits.
@@ -172,7 +172,7 @@ export async function renderSheet(
           displayName: a.name,
         };
       })
-      .filter((s) => !reader || !s.concealed)
+      .filter((s) => sheet.isBlueprint || !reader || !s.concealed)
       .sort(order),
     Variable: vars
       .map((v) => {
@@ -185,10 +185,10 @@ export async function renderSheet(
           displayName: a.name,
         };
       })
-      .filter((v) => !reader || !v.concealed)
+      .filter((v) => sheet.isBlueprint || !reader || !v.concealed)
       .sort(order),
     Event: actions
-      .filter((e) => !reader || !e.hidden)
+      .filter((e) => sheet.isBlueprint || !reader || !e.hidden)
       .map((e) => {
         const view = renderedEvents.get(e.id)!;
         return {
@@ -223,7 +223,7 @@ export async function renderSheet(
             : {}),
         };
       })
-      .filter((f) => !reader || !f.concealed)
+      .filter((f) => sheet.isBlueprint || !reader || !f.concealed)
       .sort(order),
   };
 }

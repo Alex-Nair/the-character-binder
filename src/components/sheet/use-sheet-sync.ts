@@ -2,12 +2,12 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { unstable_rethrow } from "next/navigation";
 import type { Sheet } from "@/lib/sheet/data";
-import { pollCharacter } from "./server";
 
 export function useSheetSync(
   data: Sheet,
   setData: Dispatch<SetStateAction<Sheet>>,
   close: (value: null) => void,
+  poll: (id: number, revision: number, role: string) => Promise<Sheet | null>,
 ) {
   const [delayed, setDelayed] = useState(false);
   const { id, revision } = data.sheet;
@@ -27,7 +27,7 @@ export function useSheetSync(
       pending = true;
       clearTimeout(timer);
       try {
-        const next = await pollCharacter(id, revision, role);
+        const next = await poll(id, revision, role);
         if (stopped) return;
         delay = 1000;
         setDelayed(false);
@@ -59,6 +59,6 @@ export function useSheetSync(
       window.removeEventListener("online", check);
       window.removeEventListener("focus", check);
     };
-  }, [id, revision, role, setData, close]);
+  }, [id, revision, role, setData, close, poll]);
   return delayed;
 }

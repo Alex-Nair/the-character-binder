@@ -4,9 +4,7 @@ import { isolated } from "@/lib/binderscript/isolate.mjs";
 import { parameters } from "@/lib/binderscript/parameters.mjs";
 import type { Sheet, Tx } from "./data";
 
-// Called inside the same write transaction as the permission check and recalculation.
-export async function executeEvent(
-  tx: Tx,
+async function simulate(
   data: Sheet,
   id: number,
   form: FormData,
@@ -55,7 +53,39 @@ export async function executeEvent(
   if ("logs" in result)
     logs.push(...(result.logs ?? []).map((entry) => entry.message));
   if ("error" in result) return result.error;
-  for (const change of result.changes) {
+  return result.changes;
+}
+
+export async function previewEvent(data: Sheet, id: number, form: FormData) {
+  const logs: string[] = [];
+  if (!data.sheet.isBlueprint || data.role === "READER")
+    return { error: "Write access required.", logs };
+  const draft = form.get("draft");
+  const event = data.Event.find((e) => e.id === id);
+  if (typeof draft === "string" && event) {
+    data = {
+      ...data,
+      Event: data.Event.map((e) =>
+        e.id === id ? { ...e, functionCode: draft } : e,
+      ),
+    };
+  }
+  const result = await simulate(data, id, form, logs);
+  return { error: typeof result === "string" ? result : "", logs };
+}
+
+// Only live characters can commit simulation results.
+export async function executeEvent(
+  tx: Tx,
+  data: Sheet,
+  id: number,
+  form: FormData,
+  logs: string[],
+) {
+  if (data.sheet.isBlueprint) return "Blueprint events can only be tested.";
+  const changes = await simulate(data, id, form, logs);
+  if (typeof changes === "string") return changes;
+  for (const change of changes) {
     if (
       !data.Statistic.some((a) => a.id === change.id) ||
       !Number.isFinite(change.value)

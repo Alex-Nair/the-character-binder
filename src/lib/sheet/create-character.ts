@@ -1,0 +1,72 @@
+import type { getDb } from "@/db";
+import {
+  categories,
+  events,
+  features,
+  sections,
+  sheets,
+  statistics,
+  variables,
+} from "@/db/schema";
+import { snapshot } from "./data";
+import { sheetTransaction } from "./sync";
+
+export function insertCharacter(
+  db: Awaited<ReturnType<typeof getDb>>,
+  fields: { ownerId: number; name: string; system: string; image: string },
+  blueprintId: number | null,
+) {
+  return sheetTransaction(db, async (tx) => {
+    // Recheck access and copy raw definitions, including scripts hidden from readers.
+    const source =
+      blueprintId === null
+        ? null
+        : await snapshot(tx, blueprintId, fields.ownerId, true);
+    if (blueprintId !== null && !source) return null;
+    const [character] = await tx
+      .insert(sheets)
+      .values({ ...fields, isBlueprint: false })
+      .returning({ id: sheets.id });
+    if (!source) return character;
+
+    const categoryIds = new Map<number, number>();
+    for (const { id, ...category } of source.cats) {
+      const [copy] = await tx
+        .insert(categories)
+        .values({ ...category, sheetId: character.id })
+        .returning({ id: categories.id });
+      categoryIds.set(id, copy.id);
+    }
+    const sectionIds = new Map<number, number>();
+    for (const { id, ...section } of source.groups) {
+      const [copy] = await tx
+        .insert(sections)
+        .values({
+          ...section,
+          categoryId: categoryIds.get(section.categoryId)!,
+        })
+        .returning({ id: sections.id });
+      sectionIds.set(id, copy.id);
+    }
+    // Bound each multi-row insert to stay within SQLite's parameter limit.
+    function* batches<T extends { id: number; sectionId: number }>(rows: T[]) {
+      for (let i = 0; i < rows.length; i += 50) {
+        yield rows.slice(i, i + 50).map(({ id, sectionId, ...fields }) => {
+          const destination = sectionIds.get(sectionId);
+          if (!destination)
+            throw new Error(`Missing section for element ${id}`);
+          return { ...fields, sectionId: destination };
+        });
+      }
+    }
+    for (const rows of batches(source.stats))
+      await tx.insert(statistics).values(rows);
+    for (const rows of batches(source.vars))
+      await tx.insert(variables).values(rows);
+    for (const rows of batches(source.feats))
+      await tx.insert(features).values(rows);
+    for (const rows of batches(source.actions))
+      await tx.insert(events).values(rows);
+    return character;
+  });
+}

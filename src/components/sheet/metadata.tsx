@@ -32,73 +32,75 @@ export function Metadata({
   const warning = image && (!valid(image) || bad === image);
   return (
     <div className="mx-auto max-w-xl space-y-5 rounded-xl border bg-card p-6">
-      {(["name", "system", "image"] as const).map((field) => (
-        <div key={field}>
-          <Field
-            label={
-              { name: "Name", system: "System", image: "Image URL" }[field]
-            }
-          >
-            <Input
-              className={
-                "h-10 " +
-                (field === "image" && warning
-                  ? "border-amber-400 focus-visible:border-amber-400"
-                  : "")
+      {(["name", "system", "image"] as const)
+        .filter((field) => !sheet.isBlueprint || field !== "system")
+        .map((field) => (
+          <div key={field}>
+            <Field
+              label={
+                { name: "Name", system: "System", image: "Image URL" }[field]
               }
-              ref={(node) => {
-                if (
-                  node &&
-                  !timers.current.has(field) &&
-                  document.activeElement !== node
-                )
-                  node.value = sheet[field] ?? "";
-              }}
-              onFocus={(e) => {
-                bases.current.set(field, e.currentTarget.value);
-              }}
-              onBlur={(e) => {
-                if (!timers.current.has(field))
-                  e.currentTarget.value = sheet[field] ?? "";
-              }}
-              defaultValue={sheet[field] ?? ""}
-              readOnly={!write}
-              aria-invalid={empty[field]}
-              onChange={(e) => {
-                const value = e.target.value.trim();
-                const invalid = field !== "image" && !value;
-                setEmpty((prev) => ({ ...prev, [field]: invalid }));
-                clearTimeout(timers.current.get(field));
-                timers.current.delete(field);
-                if (invalid) return;
-                const form = new FormData();
-                form.set("action", "metadata");
-                form.set(
-                  "original",
-                  bases.current.get(field) ?? sheet[field] ?? "",
-                );
-                form.set("field", field);
-                form.set(field, value);
-                timers.current.set(
-                  field,
-                  setTimeout(() => {
-                    if (field === "image") {
-                      setImage(value);
-                      setBad("");
-                    }
-                    timers.current.delete(field);
-                    bases.current.set(field, value);
-                    save(form);
-                  }, 300),
-                );
-              }}
-            />
-          </Field>
-          {empty[field] && (
-            <p className="text-destructive">This field cannot be empty.</p>
-          )}
-        </div>
-      ))}
+            >
+              <Input
+                className={
+                  "h-10 " +
+                  (field === "image" && warning
+                    ? "border-amber-400 focus-visible:border-amber-400"
+                    : "")
+                }
+                ref={(node) => {
+                  if (
+                    node &&
+                    !timers.current.has(field) &&
+                    document.activeElement !== node
+                  )
+                    node.value = sheet[field] ?? "";
+                }}
+                onFocus={(e) => {
+                  bases.current.set(field, e.currentTarget.value);
+                }}
+                onBlur={(e) => {
+                  if (!timers.current.has(field))
+                    e.currentTarget.value = sheet[field] ?? "";
+                }}
+                defaultValue={sheet[field] ?? ""}
+                readOnly={!write}
+                aria-invalid={empty[field]}
+                onChange={(e) => {
+                  const value = e.target.value.trim();
+                  const invalid = field !== "image" && !value;
+                  setEmpty((prev) => ({ ...prev, [field]: invalid }));
+                  clearTimeout(timers.current.get(field));
+                  timers.current.delete(field);
+                  if (invalid) return;
+                  const form = new FormData();
+                  form.set("action", "metadata");
+                  form.set(
+                    "original",
+                    bases.current.get(field) ?? sheet[field] ?? "",
+                  );
+                  form.set("field", field);
+                  form.set(field, value);
+                  timers.current.set(
+                    field,
+                    setTimeout(() => {
+                      if (field === "image") {
+                        setImage(value);
+                        setBad("");
+                      }
+                      timers.current.delete(field);
+                      bases.current.set(field, value);
+                      save(form);
+                    }, 300),
+                  );
+                }}
+              />
+            </Field>
+            {empty[field] && (
+              <p className="text-destructive">This field cannot be empty.</p>
+            )}
+          </div>
+        ))}
       {warning ? (
         <p className="text-amber-300">
           Invalid URL or image unavailable. This does not prevent saving.

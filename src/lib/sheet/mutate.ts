@@ -70,6 +70,8 @@ export async function mutate(
   }
   const action = text("action");
   if (role === "READER") throw new Validation("Write access required.");
+  if (sheet.isBlueprint && ["value", "toggle", "execute"].includes(action))
+    throw new Validation("This action is unavailable on blueprints.");
   if (["destroy", "share", "remove"].includes(action)) {
     if (role !== "OWNER") throw new Validation("Owner access required.");
     if (action === "destroy") {
@@ -109,6 +111,8 @@ export async function mutate(
   }
   if (action === "metadata") {
     const field = choice("field", ["name", "system", "image"] as const);
+    if (sheet.isBlueprint && field === "system")
+      throw new Validation("Blueprints have no system.");
     await tx
       .update(sheets)
       .set({
@@ -194,11 +198,21 @@ export async function mutate(
     return (await tx.insert(categories).values(fields).returning())[0].id;
   }
   const colour = choice("colour", Object.keys(colours));
-  const categoryId = number("categoryId", true);
-  if (!data.Category.some((c) => c.id === categoryId))
+  const categoryId =
+    sheet.isBlueprint && kind !== "Section"
+      ? undefined
+      : number("categoryId", true);
+  if (
+    categoryId !== undefined &&
+    !data.Category.some((c) => c.id === categoryId)
+  )
     throw new Validation("Invalid category.");
-  if (kind === "Section") {
-    if (row && (!("categoryId" in row) || row.categoryId !== categoryId))
+  if (kind === "Section" && categoryId !== undefined) {
+    if (
+      !sheet.isBlueprint &&
+      row &&
+      (!("categoryId" in row) || row.categoryId !== categoryId)
+    )
       throw new Validation("Invalid section.");
     if (data.Section.some((s) => s.categoryId === categoryId && duplicate(s)))
       throw new Validation("Choose a different section name.", "name");
@@ -215,7 +229,9 @@ export async function mutate(
   }
   const sectionId = number("sectionId", true);
   const validSection = (key: number) =>
-    data.Section.some((s) => s.id === key && s.categoryId === categoryId);
+    data.Section.some(
+      (s) => s.id === key && (sheet.isBlueprint || s.categoryId === categoryId),
+    );
   if (
     !validSection(sectionId) ||
     (row && (!("sectionId" in row) || !validSection(row.sectionId)))

@@ -38,10 +38,17 @@ function ListField({ name }: { name: string }) {
     </fieldset>
   );
 }
-export function EventInputs({ source }: { source: string }) {
+export function EventInputs({
+  source,
+  test,
+}: {
+  source: string;
+  test?: boolean;
+}) {
   const { params, error } = parameters(source);
   if (error) return <p className="text-destructive">{error}</p>;
-  if (!params.length) return <p>Execute this event with no parameters?</p>;
+  if (!params.length)
+    return <p>{test ? "Test" : "Execute"} this event with no parameters?</p>;
   return params.map(({ name, type }) => {
     const key = "param." + name;
     if (type === "list") return <ListField key={key} name={name} />;
