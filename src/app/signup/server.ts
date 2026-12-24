@@ -2,7 +2,12 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { getAuth } from "@/lib/auth";
+import { getDb } from "@/db";
+import { users } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { requestCode } from "@/lib/mail";
+import { confirmCode } from "@/lib/recovery";
+import { createAuth } from "@/lib/auth";
 import { allowAttempt, retryMessage } from "@/lib/auth-limit";
 import { breachError, newPasswordError } from "@/lib/password";
 import { findUser } from "@/lib/users";
@@ -24,7 +29,8 @@ export async function validateSignup(data: FormData) {
   }
 
   if (username.includes("@")) errors.username = "Usernames cannot contain @.";
-  if (Array.from(username).length > 100) errors.username = "Use at most 100 characters.";
+  if (Array.from(username).length > 100)
+    errors.username = "Use at most 100 characters.";
 
   if (!email) {
     errors.email = "Enter your email.";
@@ -34,32 +40,57 @@ export async function validateSignup(data: FormData) {
     errors.email = "Enter a valid email address.";
   }
 
-  if (typeof password !== "string") return { ...errors, password: "Enter a password." };
+  if (typeof password !== "string")
+    return { ...errors, password: "Enter a password." };
   const passwordError = newPasswordError(password);
   if (passwordError) errors.password = passwordError;
   if (Object.keys(errors).length) return errors;
 
-  async function checkDuplicates() {
-    if (await findUser("username", username)) errors.username = "That username is already taken.";
-    if (await findUser("email", email)) errors.email = "That email is already registered.";
-    return Object.keys(errors).length > 0;
-  }
-
   if (!allowAttempt("signup", email)) return { email: retryMessage };
-  if (await checkDuplicates()) return errors;
+  if (await findUser("username", username))
+    return { username: "That username is already taken." };
   const breach = await breachError(password);
   if (breach) return { password: breach };
-  const auth = await getAuth();
+  return {
+    challenge: requestCode({ email: email.toLowerCase(), username, password }),
+  };
+}
+
+export async function finishSignup(data: FormData) {
+  const read = (key: string) => String(data.get(key) ?? "");
+  const input = {
+    username: read("username").trim(),
+    email: read("email").trim().toLowerCase(),
+    password: read("password"),
+  };
+  const requestHeaders = await headers();
+  const invalid = { code: "Invalid or expired code." };
   try {
-    await auth.api.signUpEmail({
-      headers: await headers(),
-      body: { name: username, email: email.toLowerCase(), password },
-    });
-  } catch (error) {
-    // A concurrent signup can win between the availability check and insert.
-    if (await checkDuplicates()) return errors;
-    throw error;
+    const ok = await confirmCode(
+      await getDb(),
+      input,
+      read("challenge"),
+      read("code"),
+      async (tx) => {
+        const auth = await createAuth(tx);
+        const signup = await auth.api.signUpEmail({
+          headers: requestHeaders,
+          body: {
+            name: input.username,
+            email: input.email,
+            password: input.password,
+          },
+        });
+        if (!signup.token) throw new Error("Signup failed");
+        await tx
+          .update(users)
+          .set({ emailVerified: true })
+          .where(eq(users.id, Number(signup.user.id)));
+      },
+    );
+    if (!ok) return invalid;
+  } catch {
+    return invalid;
   }
   redirect("/");
 }
-

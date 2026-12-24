@@ -1,13 +1,19 @@
 "use client";
 
 import { unstable_rethrow } from "next/navigation";
-import { useLayoutEffect, useRef, useState, type SubmitEvent, type ReactNode } from "react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type SubmitEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
 type Field = {
-  name: "username" | "email" | "password";
+  name: "confirm" | "username" | "email" | "password";
   label: string;
   type: "text" | "email" | "password";
   autoComplete: string;
@@ -16,11 +22,18 @@ type Field = {
 
 type Errors = Partial<Record<Field["name"], string>>;
 
-export function AuthForm({ title, fields, validate, children }: {
+export function AuthForm({
+  title,
+  fields,
+  validate,
+  children,
+  beforeSubmit,
+}: {
   title: string;
   fields: Field[];
   validate: (data: FormData) => Promise<Errors>;
   children: ReactNode;
+  beforeSubmit?: ReactNode;
 }) {
   const [errors, setErrors] = useState<Errors>({});
   const [pending, setPending] = useState(false);
@@ -52,7 +65,8 @@ export function AuthForm({ title, fields, validate, children }: {
       const result = await validate(new FormData(form));
       setErrors(result);
       const first = fields.find(({ name }) => result[name]);
-      if (first) form.querySelector<HTMLInputElement>(`#${first.name}`)?.focus();
+      if (first)
+        form.querySelector<HTMLInputElement>(`#${first.name}`)?.focus();
     } catch (error) {
       // Successful auth actions redirect by throwing a Next.js navigation signal.
       unstable_rethrow(error);
@@ -66,10 +80,18 @@ export function AuthForm({ title, fields, validate, children }: {
     <div className="grid flex-1 place-items-center px-5 py-16">
       <Card className="w-full max-w-md gap-6 p-6 sm:p-8">
         <h1 className="text-center text-3xl font-bold">{title}</h1>
-        <form ref={formRef} method="post" noValidate onSubmit={submit} className="space-y-5">
+        <form
+          ref={formRef}
+          method="post"
+          noValidate
+          onSubmit={submit}
+          className="space-y-5"
+        >
           {fields.map(({ name, label, hint, ...input }) => (
             <div key={name}>
-              <label htmlFor={name} className="font-medium">{label}</label>
+              <label htmlFor={name} className="font-medium">
+                {label}
+              </label>
               <Input
                 {...input}
                 id={name}
@@ -79,16 +101,34 @@ export function AuthForm({ title, fields, validate, children }: {
                 className="mt-2 h-11 dark:aria-invalid:border-destructive"
                 aria-invalid={!!errors[name]}
                 aria-describedby={name + "-message"}
-                onChange={() => setErrors(previous => ({ ...previous, [name]: undefined }))}
+                onChange={() =>
+                  setErrors((previous) => ({ ...previous, [name]: undefined }))
+                }
               />
-              <p id={name + "-message"} aria-live="polite"
-                className={errors[name] ? "mt-2 text-destructive" : "text-muted-foreground not-empty:mt-2"}>
+              <p
+                id={name + "-message"}
+                aria-live="polite"
+                className={
+                  errors[name]
+                    ? "mt-2 text-destructive"
+                    : "text-muted-foreground not-empty:mt-2"
+                }
+              >
                 {errors[name] || hint}
               </p>
             </div>
           ))}
-          {failure && <p role="alert" className="text-destructive">{failure}</p>}
-          <Button type="submit" disabled={pending} className="h-11 w-full bg-emerald-400 font-semibold text-emerald-950 hover:bg-emerald-300">
+          {beforeSubmit}
+          {failure && (
+            <p role="alert" className="text-destructive">
+              {failure}
+            </p>
+          )}
+          <Button
+            type="submit"
+            disabled={pending}
+            className="h-11 w-full bg-emerald-400 font-semibold text-emerald-950 hover:bg-emerald-300"
+          >
             {pending ? "Checking…" : title}
           </Button>
         </form>
@@ -97,4 +137,3 @@ export function AuthForm({ title, fields, validate, children }: {
     </div>
   );
 }
-

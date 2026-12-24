@@ -33,6 +33,23 @@ export const users = sqliteTable("users", {
 
 const userId = () => integer("user_id").notNull().references(() => users.id, cascade);
 
+export const emailChallenges = sqliteTable("email_challenges", {
+  id: id(),
+  token: required("token_hash").unique(),
+  proof: required("code_mac"),
+  userId: integer("user_id").references(() => users.id, cascade),
+  attempts: integer("attempts").notNull().default(0),
+  expires: integer("expires_at").notNull(),
+}, t => [index("email_expiry").on(t.expires)]);
+
+export const passwordResets = sqliteTable("password_resets", {
+  id: id(),
+  userId: userId(),
+  token: required("token_hash").unique(),
+  binding: required("credential_binding"),
+  expires: integer("expires_at").notNull(),
+}, t => [index("reset_expiry").on(t.expires), index("reset_user").on(t.userId)]);
+
 export const accounts = sqliteTable("accounts", {
   id: id(),
   userId: userId(),
@@ -205,9 +222,12 @@ export const characterPartyLinks = sqliteTable("character_party_links", {
 ]);
 
 export const relations = defineRelations({
+  emailChallenges, passwordResets,
   users, accounts, sessions, sheets, categories, sections, statistics, variables, features, events,
   sheetAccess, parties, characterPartyLinks,
 }, r => ({
+  emailChallenges: { user: r.one.users({ from: r.emailChallenges.userId, to: r.users.id }) },
+  passwordResets: { user: r.one.users({ from: r.passwordResets.userId, to: r.users.id }) },
   accounts: {
     user: r.one.users({ from: r.accounts.userId, to: r.users.id, optional: false }),
   },
@@ -215,6 +235,8 @@ export const relations = defineRelations({
     user: r.one.users({ from: r.sessions.userId, to: r.users.id, optional: false }),
   },
   users: {
+    emailChallenges: r.many.emailChallenges(),
+    passwordResets: r.many.passwordResets(),
     accounts: r.many.accounts(),
     sessions: r.many.sessions(),
     sheets: r.many.sheets(),

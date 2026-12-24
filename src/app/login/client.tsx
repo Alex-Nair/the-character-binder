@@ -8,9 +8,23 @@ export default function LoginClient() {
   return (
     <AuthForm
       title="Login"
+      beforeSubmit={
+        <p className="text-muted-foreground">
+          Forgot your password? Click{" "}
+          <Link className="text-primary hover:underline" href="/login/reset">
+            here
+          </Link>{" "}
+          to reset it.
+        </p>
+      }
       validate={validateLogin}
       fields={[
-        { name: "username", label: "Username or email", type: "text", autoComplete: "username" },
+        {
+          name: "username",
+          label: "Username or email",
+          type: "text",
+          autoComplete: "username",
+        },
         {
           name: "password",
           label: "Password",
@@ -20,7 +34,10 @@ export default function LoginClient() {
       ]}
     >
       Don’t have an account? Signup{" "}
-      <Link href="/signup" className="text-primary hover:underline">here</Link>.
+      <Link href="/signup" className="text-primary hover:underline">
+        here
+      </Link>
+      .
     </AuthForm>
   );
 }
