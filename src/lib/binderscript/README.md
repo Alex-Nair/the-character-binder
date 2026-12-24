@@ -1,6 +1,8 @@
 # BinderScript
 
-### Collections and text
+[Operators](#operators-and-punctuation) · [Statements](#statements) · [Attributes](#attribute-reference) · [Sheet inspection](#sheet-paths-and-methods) · [Functions](#built-in-function-index) · [Events](#events) · [Limits](#limits)
+
+## Collections and text
 
 ```
 var gear = ["bow", "rope"]
@@ -44,21 +46,202 @@ global var bonus = modifier(strength)
 
 Use `{global.status} · Bonus {global.bonus}` in a feature subtitle. Earlier calculations don't run again within a pass. Move the maximum calculation after the equipment if it should include bonuses.
 
-## Rules
+## Execution and scope
 
-- Enabled features run in ascending execution order, then name and ID. Hidden entries still participate. Display order has no effect.
-- Statistics start with their saved value. Variables and maximums start at zero. Bare reads use value. Bare assignments target a statistic's maximum or a variable's value. Thus `health += 5` increments the maximum while `health = health + 5` sets it to current health plus five. Statistic values are player-controlled.
-- Properties include `.name` (identifier), `.value`, `.max`, `.hasMax` and `.hidden`. Setting hidden affects this calculation only. Set `this.hidden` or `this.section.getFeature("Wings").hidden` for features.
-- Case matters. Use a newline or semicolon between statements, braces for blocks, # for comments and semicolons in for headers. Declare variables with `var x = ...` and exports with `global var x = ...`. Read exports via `global.x`. Functions and top-level variables are shared in execution order. Avoid keywords and built-in names as identifiers.
-- Use if/elseif/else, switch/case/default with break, while, do/while, for, foreach, continue and return. `foreach (var item, items)` iterates list values or dictionary keys. `foreach (var key, var value, dictionary)` supplies both. Lists start at index zero and accept negative indices. Dictionary keys are strings.
-- Numbers, strings, true, false, null, lists and dictionaries are supported. Conditions require booleans. Use and/or/not, comparisons, arithmetic, **, compound assignment, ++ and --, and ternaries. Attribute values must be finite numbers.
-- Built-ins include abs, floor, ceil, round, sqrt, min, max, pow, clamp, sum, average, string, number, int, boolean, type, lower, upper, trim, length, contains, split, join, replace, keys, values, append, remove, sort, reverse and range. Sort and reverse return copies.
-- `int(x)` rounds numbers and numeric text to the nearest integer, with ties toward positive infinity. For example, `int("6.3")` returns 6, `int("8.7")` returns 9 and `int(-2.5)` returns -2. Strings use the same conversion as `number()` before rounding.
-- Statistic and variable names, feature subtitles and descriptions support single-line expressions in braces. Double braces escape literal braces. Exports, attributes, read-only inspection and pure built-ins work here. Assignments, user functions and mutating built-ins are unavailable. Unresolved expressions stay visible. Editing uses source text.
-- Sheet inspection uses original names and counts hidden and disabled items. Use `sheet.name`, `sheet.system`, `sheet.isBlueprint`, `this.name`, `this.order`, `this.enabled`, `this.section`, `this.category`, `sheet.getCategory("Gear").getSection("Equipped")`. Lookups select the first match. On containers use countSections(), countFeatures(), countVariables(), countStatistics(), countAttributes(), countElements(), hasFeature("Ring") and corresponding has/count forms. Elements include statistics, variables and features. Bare inspection calls use sheet scope.
-- Each failed feature rolls back. The next feature runs unless the sheet budget is exhausted. Automatic database clamps require an error-free write and an explicitly assigned maximum. Interpolation runs after clamping.
+| Context | Starts with | Can change |
+| --- | --- | --- |
+| Feature | Saved statistic values, zero variable values and zero maxima at the start of a pass | Variable values, configured maxima, attribute and feature visibility, script state |
+| Event | Calculated sheet, fresh locals, event parameters | Statistic values and its own script state |
+| Inline expression | Final calculated sheet and exported globals | Nothing |
+
+Features run in ascending execution order, then English name order ignoring case and accents, then ID. Display order has no effect. Only `ENABLED` and `ALWAYS ENABLED` run. `DISABLED` and `ALWAYS DISABLED` skip the code. Hidden features still run. Each successful feature passes state to the next. Earlier formulas do not automatically rerun when a later feature changes their inputs.
+
+After the pass, statistics with maxima are clamped to `min(maximum, max(0, value))`. A negative maximum therefore wins. Variables are not clamped. Automatic database clamping on character edits needs an error-free calculation and an explicitly assigned maximum. A failed feature rolls back its changes, including declarations and collection mutations. Its logs remain. Later features can still run within the remaining budget.
+
+## Values and names
+
+| Form | Meaning |
+| --- | --- |
+| `12`, `-3.5`, `.25`, `2e-3` | Finite numbers. Arithmetic preserves fractions. |
+| `"hello"`, `'hello'` | Single-line strings. `\n` and `\t` insert newline and tab. A backslash before another character quotes it, including quotes and backslashes. |
+| `true`, `false` | Booleans. Conditions require an actual boolean. |
+| `null` | Empty scalar, also the default function result. |
+| `[1, "two", false]` | Ordered, mutable list. |
+| `{"key": 1, "other": [2]}` | Mutable dictionary. Keys must evaluate to strings. A repeated key replaces its value. |
+| `var localName = expression` | Declare in the current scope. An initializer is required. |
+| `global var bonus = 3` | Declare an export. Read or update it with `global.bonus`. |
+
+Names are case-sensitive. Script names match `[A-Za-z_][A-Za-z0-9_]*`. Sheet identifiers match `[a-z_][a-z0-9_]*` and must be unique across statistics and variables. The sheet defines the actual attribute names. Examples such as `health` are user-defined. There are no predefined numeric constants.
+
+Reserved words are `true false null var global this sheet if else elseif switch case default for do while foreach break continue return function and or not`. The event header also recognises `param`. Avoid builtin names. Declarations cannot reuse an attribute, registered function, builtin or a name already in that scope.
+
+Top-level locals and functions survive into later features in the same pass. Blocks have local scope. Function calls see their parameters, local variables and the top-level scope, without access to the caller's locals. Collections are shared by reference. Assigning a list to another name does not copy it. Use `items[:]` for a shallow copy.
+
+## Operators and punctuation
+
+Expression precedence runs from highest to lowest. Parentheses override it.
+
+| Syntax | Behaviour |
+| --- | --- |
+| `x.field`, `f(args)`, `x[i]`, `x[a:b]` | Named property, call, indexing, slicing |
+| `**` | Power, right-associative. `2 ** 3 ** 2` gives 512. |
+| Unary `+`, `-`, `not` | Numeric sign or boolean negation. `-2 ** 2` gives -4. |
+| `*`, `/`, `%` | Multiply, divide, remainder. Zero divisors fail. |
+| `+`, `-` | Add or subtract. With a string on either side, `+` joins scalar text. |
+| `<`, `<=`, `>`, `>=`, `in` | Numeric ordering or membership in a list. For dictionary keys use `contains(d, key)` or `key in d.keys()`. |
+| `==`, `!=` | Strict equality and inequality. Collections compare by identity. |
+| `and` | Boolean conjunction. Skips the right side when the left side is false. |
+| `or` | Boolean disjunction. Skips the right side when the left side is true. |
+| `test ? yes : no` | Evaluate just the selected branch. |
+
+Use `=` to assign. `+=`, `-=`, `*=`, `/=`, `%=` and `**=` read and write the same target. Postfix `x++` and `x--` add or subtract one. These are statements, not expressions. Valid targets include declared names, globals, writable properties, existing list positions and dictionary keys.
+
+Use `#` for a comment to the end of a line. A newline or `;` separates simple statements. Use `{}` for blocks, `()` around conditions and calls, `,` between items and `:` between dictionary keys and values. Omit trailing commas.
+
+## Statements
+
+| Syntax | Behaviour |
+| --- | --- |
+| `if (test) { ... } elseif (other) { ... } else { ... }` | First matching branch. `else if` also works. |
+| `switch (x) { case 1: case 2: ...; break; default: ... }` | Strict match, then fall through until `break` or the end. |
+| `while (test) { ... }` | Check before each iteration. |
+| `do { ... } while (test)` | Run at least once. |
+| `for (var i = 0; i < 4; i++) { ... }` | Initializer, boolean condition and step are required. Both separating semicolons are mandatory. |
+| `foreach (var x, items) { ... }` | Visit list values or dictionary keys from a snapshot. |
+| `foreach (var k, var v, items) { ... }` | Dictionary key and value. For a list both names receive the value. Use `range(length(items))` for indices. |
+| `break`, `continue` | Exit the nearest loop or switch, or advance the loop. A `for` still runs its step on `continue`. |
+| `function square(x) { return x * x }` | Top-level declaration. Declare before calling and supply exactly the declared number of arguments. Recursion is bounded. |
+| `return expression`, `return` | Exit the function. Put the expression on the same line. Bare return or reaching the end yields `null`. |
+
+## Attribute reference
+
+Replace `a` with a sheet identifier. Every bare read, including the right side of an assignment, means `a.value`.
+
+| Reference | Feature | Event |
+| --- | --- | --- |
+| `a.name` | Identifier string, read-only | Same |
+| `a.hasMax` | Boolean, read-only | Same |
+| `a.value` | Numeric. Writable only for variables. | Numeric. Writable only for statistics. |
+| `a.max` | Numeric. Writable if configured. Otherwise reads as zero. | Read-only |
+| `a.hidden` | Read or assign a boolean for this pass | Read-only |
+| `a = x` | Statistic maximum or variable value | Statistic value only |
+
+For a statistic, `health += 5` in a feature increases its maximum by five. `health = health + 5` sets its maximum to current health plus five. In an event both increase current health. An event applies clamping when collecting the final changes.
+
+## Sheet paths and methods
+
+Use these paths directly. A lookup is a path to another property or method, not a standalone script value. A missing lookup raises an error. Check with `has...` first. Matches are exact and case-sensitive. Duplicate names return the first match.
+
+| Path | Available members |
+| --- | --- |
+| `sheet` | `sheet.name`, `sheet.system` (null for blueprints), `sheet.isBlueprint` |
+| `this` | Current feature or event in its code, subtitle or description. Unavailable in attribute names. Inside a shared function it follows the caller. |
+| Feature | `this.name`, `this.subtitle`, `this.description`, `this.enabled`, `this.order` (execution order), `this.hidden` |
+| Event | `this.name`, `this.subtitle`, `this.description`, `this.hidden`. Events have no activation state or execution order. |
+| Feature or event parent | `this.section` and `this.owner` both mean the containing section. `this.category` goes directly to its category. |
+| Section | `this.section.name`, `this.section.category`, `this.section.owner` (category) |
+| Category | `this.category.name` |
+| `sheet.getCategory(name)` | Find a category. |
+| `container.getSection(name)` | Find a section on a sheet or in a category. |
+| `container.getFeature(name)` | Find a feature on a sheet, in a category or in a section. |
+
+Only feature visibility is writable through these paths, only from feature code. For example, `this.section.getFeature("Wings").hidden = true`. Lookups use stored names and text. There is no `getEvent` or `getAttribute` method.
+
+All the following functions work bare at sheet scope and as methods on `sheet`, categories and sections. A count takes zero arguments or one name filter. A presence check requires one name. Attributes also match identifiers. Hidden and disabled entries count. Sections contain no child sections and only the sheet contains categories.
+
+| Count | Presence | Includes |
+| --- | --- | --- |
+| `countCategories()` | `hasCategory(name)` | Stored categories, excluding Metadata |
+| `countSections()` | `hasSection(name)` | Sections |
+| `countStatistics()` | `hasStatistic(name)` | Statistics |
+| `countVariables()` | `hasVariable(name)` | Sheet variables |
+| `countAttributes()` | `hasAttribute(name)` | Statistics and variables |
+| `countFeatures()` | `hasFeature(name)` | Features |
+| `countEvents()` | `hasEvent(name)` | Events |
+| `countElements()` | `hasElement(name)` | All attributes, features and events |
+
+For example, `this.category.countFeatures("Ring")` counts matching features across all sections in the current category. Qualified methods also accept singular count and plural presence spellings, such as `sheet.countFeature()` and `sheet.hasFeatures("Ring")`. Use the table spellings for bare calls.
+
+## Built-in function index
+
+These calls are available in features and events. Read-only calls also work in interpolation. Arguments are required unless a row shows alternatives. Invalid types, non-finite numeric results and wrong argument counts raise errors.
+
+### Maths
+
+| Call | Result |
+| --- | --- |
+| `abs(x)` | Absolute value |
+| `floor(x)` | Greatest integer at or below x |
+| `ceil(x)` | Smallest integer at or above x |
+| `round(x)` | Nearest integer, ties toward positive infinity |
+| `sqrt(x)` | Square root of a nonnegative number |
+| `pow(x, y)` | x raised to y |
+| `min(x, ...)`, `max(x, ...)` | Smallest or largest of one or more numeric arguments. Pass separate arguments. |
+| `clamp(x, low, high)` | `min(high, max(x, low))` |
+| `sum(numbers)` | Sum of a numeric list. Empty gives zero. |
+| `average(numbers)` | Arithmetic mean of a nonempty numeric list |
+
+### Conversion and text
+
+| Call | Result |
+| --- | --- |
+| `type(x)` | One of `"number"`, `"string"`, `"boolean"`, `"null"`, `"list"` or `"dictionary"` |
+| `number(x)` | Convert scalar text to a finite number. Blank text gives zero. Invalid numeric text fails. |
+| `int(x)` | Round a number or converted numeric string. `int("8.7")` gives 9 and `int(-2.5)` gives -2. |
+| `string(x)` | Scalar text, retaining fractions. Lists and dictionaries fail. |
+| `boolean(x)` | False for `false`, `null`, zero or empty text. Even `"false"` and empty collections are truthy. |
+| `isnumeric(x)` | True for numbers or trimmed, finite decimal text, including signs and exponents. Blank text gives false. |
+| `lower(text)`, `upper(text)` | Lowercase or uppercase text |
+| `trim(text)` | Remove surrounding whitespace |
+| `split(text, separator)` | List of parts separated by literal text. Empty separator splits UTF-16 units. |
+| `join(items, separator)` | Join scalar list values with a string separator |
+| `replace(text, search, replacement)` | Literal split and join. Replaces all non-overlapping matches. |
+| `log(value)` | Append a scalar message and return `null`. Unavailable inline. |
+
+### Collections and indexing
+
+| Call or expression | Result |
+| --- | --- |
+| `length(x)` | String code points, list entries or dictionary keys |
+| `contains(x, item)` | Substring, list membership or dictionary key presence |
+| `keys(d)`, `d.keys()` | Fresh list of keys in insertion order |
+| `values(d)` | Fresh list of values in key order. Only `keys` has a method form. |
+| `append(items, x)` | Add one item in place and return `null`. Unavailable inline. |
+| `remove(items, x)` | Delete the first equal list item or the dictionary key. Returns whether anything was removed. Unavailable inline. |
+| `sort(items)` | Sorted shallow copy of numbers ascending or strings in locale order. Use one type per list. |
+| `reverse(items)` | Reversed shallow copy of a list |
+| `range(stop)`, `range(start, stop)`, `range(start, stop, step)` | Integer list, excluding stop. Defaults are start 0 and step 1. Use safe integers and a nonzero step. `range(5, 0, -2)` gives `[5, 3, 1]`. |
+| `x[i]` | Zero-based list or string position. `-1` is last. Out-of-range reads fail. String positions count Unicode code points. Strings are immutable. |
+| `x[start:end]` | String or list slice. Start included, end excluded, negative bounds count from the end. Bounds clamp. `x[:3]`, `x[2:]` and `x[:]` work. No step argument. |
+| `d["key"]` | Read or write a dictionary entry. Missing reads fail. Plain assignment can create a key. |
+
+### Display expressions
+
+Use one single-line expression inside `{...}` in statistic and variable names or in feature and event subtitles and descriptions. Double braces escape braces, for example `{{health}}` displays `{health}`. Failed expressions normally remain visible with a diagnostic.
+
+Attributes, `global` exports, inspection, pure functions and the applicable `this` path are available. Locals, event parameters, user-defined calls, assignment, mutation, logging and randomness are unavailable. Numeric output rounds at display time, including numbers joined to inline text. Use `string(x)` to keep a fraction.
+
+```text
+{health > 0 ? "Ready" : "Down"} · {health} / {health.max}
+```
+
+### Event-only functions and declarations
+
+| Syntax | Meaning |
+| --- | --- |
+| `param label: string` | One text input |
+| `param amount: number` | One nonblank finite numeric input |
+| `param active: boolean` | `true` or `false` |
+| `param targets: list` | Zero or more strings |
+| `random(low, high)` | Inclusive whole number. Bounds and span must be ordered safe integers. |
+| `uniform(low, high)` | Fractional sample from low up to high, normally excluding high. Equal bounds return that number. |
+| `roll(2d6 + 2)`, `roll("2d6 + 2")` | Dice total. `d` and `D` both work. Direct expressions must contain dice. Text can also contain pure arithmetic. |
+
+Place parameter declarations before executable statements. Blank lines and comments are allowed. Each declaration takes its own line with an optional trailing semicolon. Each input string accepts up to 8,192 UTF-16 units. Dice text accepts up to 512 characters. Use numeric literals, parentheses, signs, `+`, `-`, `*`, `/`, `%` and `**` inside a roll. Add dynamic modifiers outside it, as in `roll("1d20") + bonus`. Blueprint tests discard changes.
 
 ## Limits
+
+Each parsed source accepts up to 6,000 tokens. Interpolation has a combined output budget of 131,072 UTF-16 units. Runtime state is checked after each feature with a weighted size budget of 131,072 and depth limit of 64.
 
 200 iterations per loop, 12 nested calls, 48 parser nesting levels, 512 collection entries, 8192 characters per computed string, 32 KiB per feature, 128 KiB combined source, 8000 weighted steps per feature and 60000 per sheet. Up to 50 diagnostics. A sheet worker has a one-second timeout, 32 MiB old generation and 4 MiB young generation limits. At most four workers per process, 1 MiB input each. Worker failure returns a sheet-level error. Worker threads share a process and are not an OS security boundary.
 

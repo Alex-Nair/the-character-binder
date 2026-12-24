@@ -4,7 +4,7 @@ import { LoadBackup } from "./backup";
 import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
 import { useEffect, useLayoutEffect, useState, type SubmitEvent } from "react";
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -46,12 +46,14 @@ function validUrl(value: string) {
   }
 }
 
-function Portrait({
+export function Portrait({
+  large,
   src,
   preview,
   onError,
 }: {
   src: string;
+  large?: boolean;
   preview?: boolean;
   onError?: () => void;
 }) {
@@ -71,7 +73,9 @@ function Portrait({
       className={
         preview
           ? "mx-auto mt-3 max-h-[35dvh] max-w-full rounded-lg object-contain"
-          : "size-20 shrink-0 rounded-lg object-cover object-center sm:size-24"
+          : large
+            ? "h-48 w-auto max-w-full rounded-lg object-contain sm:h-60 sm:max-w-[60%] sm:object-right"
+            : "size-20 shrink-0 rounded-lg object-cover object-center sm:size-24"
       }
     />
   );
@@ -80,10 +84,12 @@ function Portrait({
 export function SheetList({
   kind,
   rows,
+  remove,
   shared = false,
 }: {
   kind: Kind;
   rows: Lists["owned"];
+  remove?: (row: Lists["owned"][number]) => void;
   shared?: boolean;
 }) {
   const noun = kind.toLowerCase();
@@ -102,13 +108,16 @@ export function SheetList({
       )}
       <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {rows.map((row) => (
-          <li key={row.id} className="min-w-0">
+          <li key={row.id} className="relative min-w-0">
             <Link
               href={`${path}/${row.id}`}
               className="group block rounded-xl focus-visible:ring-2 focus-visible:ring-primary"
             >
               <Card className="min-h-26 flex-row items-center gap-4 p-3 transition-colors group-hover:ring-primary/60 sm:min-h-30">
-                <Portrait key={row.image} src={row.image} />
+                {/* A direct first-child image triggers Card's edge-to-edge cover styling. */}
+                <span className="shrink-0 empty:hidden">
+                  <Portrait key={row.image} src={row.image} />
+                </span>
                 <div className="min-w-0 flex-1 px-1">
                   <h3
                     title={row.name}
@@ -136,9 +145,24 @@ export function SheetList({
                     </p>
                   )}
                 </div>
-                <ChevronRight className="mr-1 size-5 shrink-0 text-muted-foreground" />
+                {remove ? (
+                  <span className="w-8 shrink-0" />
+                ) : (
+                  <ChevronRight className="mr-1 size-5 shrink-0 text-muted-foreground" />
+                )}
               </Card>
             </Link>
+            {remove && (
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={"Remove " + row.name + " from party"}
+                className="absolute top-1/2 right-2 -translate-y-1/2 hover:text-destructive"
+                onClick={() => remove(row)}
+              >
+                <X />
+              </Button>
+            )}
           </li>
         ))}
       </ul>

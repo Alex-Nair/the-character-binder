@@ -8,7 +8,7 @@ import { original } from "./version";
 type Database = Awaited<ReturnType<typeof getDb>>;
 
 export async function checkRevision(
-  db: Database,
+  db: Database | Tx,
   id: number,
   user: number,
   blueprint = false,
