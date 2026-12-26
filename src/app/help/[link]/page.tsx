@@ -4,12 +4,15 @@ import { ChevronLeft } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { FormattedContent } from "@/components/formatted-content";
 import { topics } from "../topics";
+import { Suspense } from "react";
 
 export function generateStaticParams() {
   return topics.map(({ link }) => ({ link }));
 }
 
-export default async function TopicPage({ params }: { params: Promise<{ link: string }> }) {
+type Props = { params: Promise<{ link: string }> };
+
+async function TopicDisplay({ params }: Props) {
   const { link } = await params;
   const topic = topics.find((entry) => entry.link === link);
   if (!topic) redirect("/help");
@@ -27,5 +30,19 @@ export default async function TopicPage({ params }: { params: Promise<{ link: st
         </Card>
       ))}
     </div>
+  );
+}
+
+export default function TopicPage(props: Props) {
+  return (
+    <Suspense
+      fallback={
+        <p role="status" className="m-auto">
+          Loading blueprint…
+        </p>
+      }
+    >
+      <TopicDisplay {...props} />
+    </Suspense>
   );
 }
