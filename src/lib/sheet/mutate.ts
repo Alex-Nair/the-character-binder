@@ -126,6 +126,31 @@ export async function mutate(
   const row = data[kind].find((r) => r.id === id);
   if (id !== undefined && !row)
     throw new Validation("This entry no longer exists.");
+  if (action === "relocate") {
+    if (sheet.isBlueprint && kind === "Section" && row && "categoryId" in row) {
+      const categoryId = number("categoryId", true);
+      if (categoryId === row.categoryId || !data.Category.some(c => c.id === categoryId))
+        throw new Validation("Choose another category in this blueprint.");
+      if (data.Section.some(s => s.categoryId === categoryId && s.name.toLowerCase() === row.name.toLowerCase()))
+        throw new Validation("That category already has a section with this name.");
+      await tx.update(sections).set({ categoryId }).where(eq(sections.id, row.id));
+      return;
+    }
+    if (kind === "Category" || kind === "Section" ||
+        !row || !("sectionId" in row))
+      throw new Validation("Only character elements can be dragged.");
+    const source = data.Section.find(s => s.id === row.sectionId);
+    const sectionId = number("sectionId", true);
+    const destination = data.Section.find(s => s.id === sectionId);
+    if (!source || !destination || source.id === sectionId)
+      throw new Validation("Choose another section in the same category or blueprint.");
+    if (!sheet.isBlueprint && (source.categoryId !== number("categoryId", true) ||
+        destination.categoryId !== source.categoryId))
+      throw new Validation("Choose another section in the same category.");
+    const table = tables[kind];
+    await tx.update(table).set({ sectionId }).where(eq(table.id, row.id));
+    return;
+  }
   if (action === "execute" && kind === "Event" && id) {
     const result = await executeEvent(tx, data, id, form, logs);
     if (result) throw new Validation(result);

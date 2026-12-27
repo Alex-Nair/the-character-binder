@@ -10,6 +10,11 @@ export function builtins(r) {
       return fn(...args);
     });
   }
+  add("hasIdentifier", 1, (key) => {
+    if (typeof key !== "string") r.fail("hasIdentifier expects a string identifier");
+    return r.attrs.has(key);
+  });
+  add("getIdentifier", null, (...args) => r.attrs.get(r.attributeKey(args)).value);
   const list = (v) => (Array.isArray(v) ? v : r.fail("Expected a list"));
   const dict = (v) => (v instanceof Map ? v : r.fail("Expected a dictionary"));
   const text = (v) => (typeof v === "string" ? v : r.fail("Expected text"));

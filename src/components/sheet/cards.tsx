@@ -1,6 +1,7 @@
 "use client";
 import { Button } from "@/components/ui/button";
 import { Description } from "./description";
+import { startDrag } from "./section-drag";
 import {
   Activity,
   Axe,
@@ -180,11 +181,29 @@ export function SectionCard({
   execute,
 }: Props) {
   const write = data.role !== "READER";
+  function handle(kind: Kind, row: Entry) {
+    if (!write || data.sheet?.isBlueprint) return null;
+    return (
+      <span
+        aria-hidden
+        title="Drag to another section"
+        className={"absolute top-0 left-0 h-10 touch-none cursor-grab select-none " +
+          ("bar" in row && row.bar ? "w-32 max-w-[40%]" : "w-full")}
+        onPointerDown={e => startDrag(e, row.name, section.id, section.categoryId,
+          sectionId => send("relocate", kind, row.id, {
+            categoryId: String(section.categoryId), sectionId: String(sectionId),
+          }))}
+      />
+    );
+  }
   function panel(kind: Kind, row: Entry, content: ReactNode, extra = "") {
     const colour = "colour" in row ? colours[row.colour] : "white";
     return (
       <div
         key={row.id}
+        data-section={kind === "Section" ? section.id : undefined}
+        data-category={kind === "Section" ? section.categoryId : undefined}
+        data-element={kind !== "Section" ? kind : undefined}
         className={
           "relative min-w-0 rounded-xl border p-4 wrap-anywhere " + extra
         }
@@ -244,6 +263,7 @@ export function SectionCard({
             "value" in row ? "Statistic" : "Variable",
             row,
             <>
+              {handle("value" in row ? "Statistic" : "Variable", row)}
               <div
                 className={
                   row.bar ? "w-32 max-w-[45%] shrink-0" : "w-full text-center"
@@ -283,7 +303,7 @@ export function SectionCard({
               )}
             </>,
             (row.bar ? "col-span-full flex items-center gap-3 " : "") +
-              (write ? "pr-11" : ""),
+              (write ? (row.bar ? "pr-11" : "px-11") : ""),
           );
         })}
       </div>
@@ -318,7 +338,9 @@ export function SectionCard({
                         <DialogTrigger
                           aria-label={"View details for " + f.name}
                           className="absolute inset-0 cursor-pointer rounded-xl hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-primary"
-                        />
+                        >
+                          {handle(isFeature(f) ? "Feature" : "Event", f)}
+                        </DialogTrigger>
                         <DialogContent className="max-h-[85dvh] overflow-y-auto wrap-anywhere sm:max-w-lg">
                           <DialogTitle className="pr-8">{title(f)}</DialogTitle>
                           {f.displaySubtitle && (

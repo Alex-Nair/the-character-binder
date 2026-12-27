@@ -316,6 +316,9 @@ export function SheetEditor({
       {blueprint && selected === -1 ? (
         <BlueprintTree
           data={data}
+          move={(kind, id, destination) => send("relocate", kind, id, {
+            [kind === "Section" ? "categoryId" : "sectionId"]: String(destination),
+          })}
           edit={edit}
           test={(e) =>
             setPreview({ id: e.id, name: e.name, source: e.functionCode })

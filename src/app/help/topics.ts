@@ -49,6 +49,10 @@ export const topics: Topic[] = [
       {
         header: "From characters to blueprints.",
         content: "Blueprints exist as a way to automatically populate a new character sheet with categories, sections, and elements before you even lift a finger. All you have to do is simply create a blueprint, fill it in with all of your information once, and then the next time you make a character, you can use that blueprint that you made.\\pThe way blueprints are structured is very similar to how character sheets are structured. However, if you make a blueprint, you'll notice that they are far more minimal. You aren't meant to actually use a blueprint as your character sheet, after all. It simply exists as a way to quickly make a character sheet without needing to go through all of the grunt-work more than once.\\pIf you did accidently go through that grunt-work before realising the power of blueprints, then not to worry. You can simply click on the gear icon in the top-right corner of the character sheet, and convert the character to a blueprint. This will take all of the information in the character sheet and, as the name suggests, create a blueprint based entirely off of the character without deleting or altering the original character in any way."
+      },
+      {
+        header: "Shfiting content around.",
+        content: "A tiny bit of advice that might help you in things like inventory management - You can drag and drop elements (statistics, variables, features, and events) around to move them between sections without the need of the [migration](/help/sharing) tool. Naturally, you need to at least have write access or be the owner of the sheet to do this. But if you are, simply click and hold on the name of an element, and then drag it onto another section to move it.\\pDo note that you can't drag and drop between categories in character sheets, so if you want to move something from one category to another, you'll have to rely on migrating it. However, in blueprints, you can freely move sections and elements around to your heart's content via dragging and dropping."
       }
      ],
   },

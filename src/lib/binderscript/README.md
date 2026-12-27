@@ -128,6 +128,28 @@ Replace `a` with a sheet identifier. Every bare read, including the right side o
 
 For a statistic, `health += 5` in a feature increases its maximum by five. `health = health + 5` sets its maximum to current health plus five. In an event both increase current health. An event applies clamping when collecting the final changes.
 
+### Dynamic lookup
+
+`getIdentifier(identifier)` accepts exactly one string. It looks up a statistic or variable by its exact, case-sensitive identifier anywhere on the sheet, including hidden attributes. Display names, local variables and globals are not lookup targets. The string is never evaluated as code.
+
+For example, create three sheet variables with the identifiers below. In a feature, apply the same bonus to each one.
+
+```text
+var skills = ["acrobatics", "sleight_of_hand", "stealth"]
+foreach (var skill, skills) {
+  if (hasIdentifier(skill)) { getIdentifier(skill) += 2 }
+}
+```
+
+Use the same permissions and shorthand as in the table above.
+
+- In a feature, `getIdentifier("health") = 20` sets the maximum of a statistic with a maximum. For a variable it sets the value.
+- In an event, `getIdentifier("health") -= 5` subtracts five from the current statistic value.
+- In text, `{getIdentifier("health")} / {getIdentifier("health").max}` displays the current and maximum values.
+- All five properties work directly on the call, including `.name`, `.hasMax` and `.hidden`. Assigning `var saved = getIdentifier(skill)` captures the current number. Keep the identifier string to look it up again later.
+
+A missing or extra argument, a non-string or an unknown identifier raises a diagnostic. Normal feature and event rollback rules apply. Use `hasIdentifier(identifier)` to guard a lookup. It requires one string and returns false for unknown identifiers, including display-only matches. `hasAttribute(name)` still accepts either a display name or an identifier.
+
 ## Sheet paths and methods
 
 Use these paths directly. A lookup is a path to another property or method, not a standalone script value. A missing lookup raises an error. Check with `has...` first. Matches are exact and case-sensitive. Duplicate names return the first match.
@@ -145,7 +167,7 @@ Use these paths directly. A lookup is a path to another property or method, not 
 | `container.getSection(name)` | Find a section on a sheet or in a category. |
 | `container.getFeature(name)` | Find a feature on a sheet, in a category or in a section. |
 
-Only feature visibility is writable through these paths, only from feature code. For example, `this.section.getFeature("Wings").hidden = true`. Lookups use stored names and text. There is no `getEvent` or `getAttribute` method.
+Only feature visibility is writable through these paths, only from feature code. For example, `this.section.getFeature("Wings").hidden = true`. Lookups use stored names and text. There is no `getEvent` method. Use the standalone `getIdentifier(identifier)` function for attributes.
 
 All the following functions work bare at sheet scope and as methods on `sheet`, categories and sections. A count takes zero arguments or one name filter. A presence check requires one name. Attributes also match identifiers. Hidden and disabled entries count. Sections contain no child sections and only the sheet contains categories.
 

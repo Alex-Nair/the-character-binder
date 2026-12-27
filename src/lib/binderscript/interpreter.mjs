@@ -93,7 +93,22 @@ export class Runtime {
     if (Array.isArray(v)) return v.map((x) => [x, x]);
     this.fail("Expected list or dictionary");
   }
+  attributeKey(args) {
+    if (args.length !== 1) this.fail("getIdentifier expects exactly one argument");
+    const [key] = args;
+    if (typeof key !== "string") this.fail("getIdentifier expects a string identifier");
+    if (!this.attrs.has(key)) this.fail("Unknown attribute identifier: " + JSON.stringify(key));
+    return key;
+  }
   ref(n, writing = false) {
+    // Resolve the key once, before the right-hand side, even for compound writes.
+    // Only existing attribute keys reach the ordinary attribute reference path.
+    const lookup = n.op === "field" ? n.base : n;
+    if (lookup.op === "call" && lookup.base.op === "id" && lookup.base.s === "getIdentifier") {
+      const key = this.attributeKey(lookup.args.map((arg) => this.eval(arg)));
+      const base = { op: "id", s: key };
+      return this.ref(n.op === "field" ? { ...n, base } : base, writing);
+    }
     if (
       n.op === "field" &&
       this.context &&
