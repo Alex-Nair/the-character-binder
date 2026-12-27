@@ -23,10 +23,20 @@ async function TopicDisplay({ params }: Props) {
         <ChevronLeft className="size-4" /> All help topics
       </Link>
       <h1 className="mb-9 text-3xl font-bold tracking-tight">{topic.header}</h1>
-      {topic.cards.map(({ header, content }) => (
-        <Card key={header} className="gap-4 bg-[#10233d]/65 p-6 sm:p-8">
+      {link === "reference" && (
+        <nav id="index" aria-label="Reference index" className="flex scroll-mt-6 flex-wrap gap-x-5 gap-y-2">
+          {topic.cards.map(({ id, header }) => (
+            <a key={id} href={`#${id}`} className="text-sm text-primary hover:underline">
+              {header.split(" · ").at(-1)}
+            </a>
+          ))}
+        </nav>
+      )}
+      {topic.cards.map(({ id, header, content }) => (
+        <Card key={header} id={id} className="scroll-mt-6 gap-4 bg-[#10233d]/65 p-6 sm:p-8">
           <h2 className="text-center text-xl font-semibold wrap-anywhere">{header}</h2>
           <FormattedContent text={content} />
+          {id && <a href="#index" className="self-end text-sm text-primary hover:underline">Back to index</a>}
         </Card>
       ))}
     </div>
@@ -38,7 +48,7 @@ export default function TopicPage(props: Props) {
     <Suspense
       fallback={
         <p role="status" className="m-auto">
-          Loading blueprint…
+          Loading help…
         </p>
       }
     >
