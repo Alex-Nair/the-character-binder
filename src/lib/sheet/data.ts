@@ -1,3 +1,4 @@
+import { storagePolicy } from "../server-policy";
 import { evaluate } from "./runtime";
 import { and, eq, inArray } from "drizzle-orm";
 import type { getDb } from "@/db";
@@ -44,6 +45,7 @@ export async function snapshot(
   user: number,
   blueprint: boolean,
 ) {
+  if (!Number.isSafeInteger(user) || user < 1) return null;
   const [sheet] = await tx
     .select()
     .from(sheets)
@@ -148,9 +150,11 @@ export async function renderSheet(
     }
   }
   const renderedEvents = new Map(result.events.map((e) => [e.id, e]));
+  // Concealment is a display preference. Continue redacting scripts and diagnostics.
   const reader = role === "READER";
   return {
     sheet,
+    restoreLimit: storagePolicy.hardBytes,
     role,
     access: access.sort(order),
     Category: cats.sort(order),
@@ -172,7 +176,6 @@ export async function renderSheet(
           displayName: a.name,
         };
       })
-      .filter((s) => sheet.isBlueprint || !reader || !s.concealed)
       .sort(order),
     Variable: vars
       .map((v) => {
@@ -185,10 +188,8 @@ export async function renderSheet(
           displayName: a.name,
         };
       })
-      .filter((v) => sheet.isBlueprint || !reader || !v.concealed)
       .sort(order),
     Event: actions
-      .filter((e) => sheet.isBlueprint || !reader || !e.hidden)
       .map((e) => {
         const view = renderedEvents.get(e.id)!;
         return {
@@ -223,7 +224,6 @@ export async function renderSheet(
             : {}),
         };
       })
-      .filter((f) => sheet.isBlueprint || !reader || !f.concealed)
       .sort(order),
   };
 }

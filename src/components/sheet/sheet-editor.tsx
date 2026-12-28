@@ -343,6 +343,24 @@ export function SheetEditor({
       ) : (
         <Metadata sheet={sheet} write={write} save={save} />
       )}
+      {!write && !!hidden.length && (
+        <details className="my-4 rounded-lg border p-4">
+          <summary className="cursor-pointer">Hidden entries ({hidden.length})</summary>
+          {hidden.map(h => (
+            <div className="mt-3 wrap-anywhere" key={("value" in h ? "s" : "identifier" in h ? "v" : "activationState" in h ? "f" : "e") + h.id}>
+              {"identifier" in h ? (
+                <p>{h.displayName} · {"value" in h ? h.value : h.calculated}</p>
+              ) : (
+                <>
+                  <p className="font-semibold">{h.name}</p>
+                  <p>{h.displaySubtitle}</p>
+                  <p className="whitespace-pre-wrap">{h.displayDescription}</p>
+                </>
+              )}
+            </div>
+          ))}
+        </details>
+      )}
       {write && (!blueprint || selected === -1) && (
         <div className="fixed right-5 bottom-5 z-10 flex items-center gap-3 rounded-full border bg-card p-2 shadow-xl">
           {!!data.messages.length && (
@@ -553,7 +571,7 @@ export function SheetEditor({
                       Convert to Blueprint
                     </Button>
                   )}
-                  <DownloadBackup sheet={sheet} />
+                  <DownloadBackup sheet={sheet} limit={data.restoreLimit} />
                   {role === "OWNER" && (
                     <>
                       <Button onClick={() => open({ mode: "Share" })}>

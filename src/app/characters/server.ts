@@ -4,6 +4,7 @@ import { listSheets } from "@/lib/sheet/list";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
+import { Validation } from "@/lib/sheet/mutate";
 import { insertCharacter } from "@/lib/sheet/create-character";
 import { getSession } from "@/lib/account";
 
@@ -55,11 +56,17 @@ export async function createCharacter(data: FormData) {
   const blueprintId = selected ? Number(selected) : null;
   if (blueprintId !== null && !Number.isSafeInteger(blueprintId))
     return unavailable;
-  const character = await insertCharacter(
+  let character;
+  try {
+    character = await insertCharacter(
     await getDb(),
     { ownerId, name, system, image },
     blueprintId,
   );
+  } catch (error) {
+    if (error instanceof Validation) return { name: error.message };
+    throw error;
+  }
   if (!character) return unavailable;
   revalidatePath("/characters");
   redirect(`/characters/${character.id}`);

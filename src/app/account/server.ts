@@ -1,4 +1,5 @@
 "use server";
+import { authPolicy } from "@/lib/server-policy";
 
 import { and, eq, exists } from "drizzle-orm";
 import { headers } from "next/headers";
@@ -7,22 +8,36 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
 import { accounts, users } from "@/db/schema";
+import { revokeSession } from "@/lib/account-sessions";
 import { getSession } from "@/lib/account";
-import { allowAttempt, retryMessage } from "@/lib/auth-limit";
+import { allowAttempt, loginOutcome } from "@/lib/auth-limit";
 import { emailPattern } from "@/lib/email";
 import { logout } from "@/lib/logout";
 import { breachError, newPasswordError } from "@/lib/password";
-import { requestCode } from "@/lib/mail";
+import { changeFactor, factorEnabled } from "@/lib/factors";
+import { deliveryError, notifyChange, requestCode } from "@/lib/mail";
 import { changeEmail } from "@/lib/recovery";
 import { findUser } from "@/lib/users";
 
-export type Operation = "username" | "email" | "password" | "delete";
+export async function endSession(target: number) {
+  const session = await getSession();
+  if (!session) redirect("/login");
+  if (!Number.isSafeInteger(target) || target < 1) return;
+  const attempt = await allowAttempt("account", String(session.user.id));
+  if (typeof attempt !== "number") return attempt.retry;
+  const revoked = await revokeSession(await getDb(), Number(session.user.id), Number(session.session.id), target);
+  await loginOutcome(attempt, revoked ? "success" : "invalid");
+  revalidatePath("/account");
+}
+
+export type Operation = "username" | "email" | "password" | "delete" | "enable" | "disable";
 export type Errors = Partial<
   Record<
     | "username"
     | "email"
     | "current"
     | "password"
+    | "notice"
     | "form"
     | "challenge"
     | "code",
@@ -36,8 +51,9 @@ export async function changeAccount(
 ): Promise<Errors> {
   const session = await getSession();
   if (!session) redirect("/login");
-  if (!allowAttempt("account", String(session.user.id)))
-    return { form: retryMessage };
+  const attempt = await allowAttempt("account", String(session.user.id));
+  if (typeof attempt !== "number")
+    return { form: attempt.retry };
   const id = Number(session.user.id);
   const db = await getDb();
   const read = (key: string) => {
@@ -49,12 +65,23 @@ export async function changeAccount(
   const current = read("current");
   let hash: string | null = null;
   if (
+    operation === "enable" || operation === "disable" ||
     operation === "email" ||
     operation === "password" ||
     operation === "delete"
   ) {
     hash = await verifiedCredential(db, id, current);
     if (!hash) return { current: "Incorrect password." };
+  }
+  if (operation === "enable" || operation === "disable") {
+    if (await factorEnabled(db, id) === (operation === "enable")) return stale;
+    const challenge = await requestCode({
+      userId: id, sessionId: String(session.session.id), purpose: operation,
+      oldEmail: session.user.email, email: session.user.email,
+    });
+    if (challenge && typeof challenge !== "string") return { form: challenge.retry };
+    await loginOutcome(attempt, challenge ? "challenge" : "delivery-error");
+    return challenge ? { challenge } : { form: deliveryError };
   }
   const unchanged = hash
     ? exists(
@@ -75,12 +102,12 @@ export async function changeAccount(
     const isName = operation === "username";
 
     const value = read(operation).trim();
-    if (Array.from(value).length > 100)
-      return { [operation]: "Use at most 100 characters." };
+    if (Array.from(value).length > authPolicy.maxIdentity)
+      return { [operation]: `Use at most ${authPolicy.maxIdentity} characters.` };
     const old = isName ? session.user.name : session.user.email;
     const taken = { username: "That username is already taken." };
-    if (isName && Array.from(value).length < 3)
-      return { username: "Use at least 3 characters." };
+    if (isName && Array.from(value).length < authPolicy.minUsername)
+      return { username: `Use at least ${authPolicy.minUsername} characters.` };
     if (isName && value.includes("@"))
       return { username: "Usernames cannot contain @." };
     if (!isName && !emailPattern.test(value))
@@ -88,15 +115,17 @@ export async function changeAccount(
     if (value.toLowerCase() === old.toLowerCase()) {
       return { [operation]: "Choose a different " + operation + "." };
     }
-    if (!isName)
-      return {
-        challenge: requestCode({
+    if (!isName) {
+      const challenge = await requestCode({
           userId: id,
           sessionId: String(session.session.id),
           oldEmail: session.user.email,
           email: value.toLowerCase(),
-        }),
-      };
+        });
+      if (challenge && typeof challenge !== "string") return { form: challenge.retry };
+      await loginOutcome(attempt, challenge ? "challenge" : "delivery-error");
+      return challenge ? { challenge } : { form: deliveryError };
+    }
     if (await findUser(operation, value)) return taken;
     try {
       const rows = await db
@@ -137,6 +166,7 @@ export async function changeAccount(
         )
         .returning({ id: users.id });
       if (!deleted.length) return stale;
+      await loginOutcome(attempt, "success");
       return logout();
     }
     const password = read("password");
@@ -155,15 +185,26 @@ export async function changeAccount(
     return { form: "Invalid operation." };
   }
   revalidatePath("/", "layout");
+  await loginOutcome(attempt, "success");
+  if (!await notifyChange(session.user.email, operation === "password" ? "password" : "username"))
+    return { notice: "Change saved, but we could not send the notification email." };
   return {};
 }
 
 export async function finishEmail(data: FormData): Promise<Errors> {
   const session = await getSession();
   if (!session) redirect("/login");
+  const attempt = await allowAttempt("verify", String(session.user.id));
+  if (typeof attempt !== "number") return { code: attempt.retry };
   const invalid = { code: "Invalid or expired code." };
   try {
-    const ok = await changeEmail(
+    const purpose = data.get("purpose");
+    const ok = purpose === "enable" || purpose === "disable"
+      ? await changeFactor(await getDb(), {
+          userId: Number(session.user.id), sessionId: String(session.session.id),
+          oldEmail: session.user.email, email: session.user.email, purpose,
+        }, String(data.get("challenge")), String(data.get("code")))
+      : await changeEmail(
       await getDb(),
       {
         userId: Number(session.user.id),
@@ -179,5 +220,9 @@ export async function finishEmail(data: FormData): Promise<Errors> {
     return invalid;
   }
   revalidatePath("/", "layout");
+  const change = data.has("purpose") ? "email verification setting" : "email address";
+  await loginOutcome(attempt, "success");
+  if (!await notifyChange(session.user.email, change))
+    return { notice: "Change saved, but the notification email could not be sent." };
   return {};
 }

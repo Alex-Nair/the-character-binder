@@ -2,9 +2,26 @@
 
 import Link from "next/link";
 import { AuthForm } from "@/components/auth-form";
-import { validateLogin } from "./server";
+import { useLayoutEffect, useState } from "react";
+import { Verification } from "@/components/verification";
+import { Card } from "@/components/ui/card";
+import { validateLogin, finishLogin } from "./server";
 
 export default function LoginClient() {
+  const [challenge, setChallenge] = useState<FormData | null>(null);
+  useLayoutEffect(() => () => setChallenge(null), []);
+  if (challenge) return (
+    <div className="grid flex-1 place-items-center px-5">
+      <Card className="w-full max-w-md p-8">
+        <h1 className="text-center text-2xl font-bold">Verify your login</h1>
+        <Verification email={String(challenge.get("email"))} cancel={() => setChallenge(null)}
+          verify={async code => {
+            challenge.set("code", code);
+            return finishLogin(challenge);
+          }} />
+      </Card>
+    </div>
+  );
   return (
     <AuthForm
       title="Login"
@@ -17,7 +34,16 @@ export default function LoginClient() {
           to reset it.
         </p>
       }
-      validate={validateLogin}
+      validate={async data => {
+        const result = await validateLogin(data);
+        if ("challenge" in result && result.challenge) {
+          data.set("challenge", result.challenge);
+          data.set("email", result.email);
+          setChallenge(data);
+          return {};
+        }
+        return { username: result.username, password: result.password };
+      }}
       fields={[
         {
           name: "username",

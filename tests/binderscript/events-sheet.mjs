@@ -65,7 +65,10 @@ insert into features values(1,1,'Core','','White',0,'ALWAYS ENABLED','','','hp=1
     });
     await assert.rejects(apply(3, run), /only change statistic/);
     const final = await db.transaction((tx) => readSheet(tx, 1, 2, false));
-    assert.equal(final.Event.length, 0);
+    assert.equal(final.Event.length, 1);
+    assert.equal(final.Event[0].concealed, true);
+    assert.equal(final.Event[0].functionCode, "");
+    await assert.rejects(apply(2, run), /Write access required/);
     assert.equal(final.Statistic[0].value, 67.5);
     await client.execute("delete from sections");
     assert.equal((await client.execute("select * from events")).rows.length, 0);

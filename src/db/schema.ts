@@ -37,10 +37,11 @@ export const emailChallenges = sqliteTable("email_challenges", {
   id: id(),
   token: required("token_hash").unique(),
   proof: required("code_mac"),
+  emailKey: text("email_key"),
   userId: integer("user_id").references(() => users.id, cascade),
   attempts: integer("attempts").notNull().default(0),
   expires: integer("expires_at").notNull(),
-}, t => [index("email_expiry").on(t.expires)]);
+}, t => [index("email_expiry").on(t.expires), uniqueIndex("code_email").on(t.emailKey), uniqueIndex("code_user").on(t.userId)]);
 
 export const passwordResets = sqliteTable("password_resets", {
   id: id(),
@@ -48,7 +49,27 @@ export const passwordResets = sqliteTable("password_resets", {
   token: required("token_hash").unique(),
   binding: required("credential_binding"),
   expires: integer("expires_at").notNull(),
-}, t => [index("reset_expiry").on(t.expires), index("reset_user").on(t.userId)]);
+}, t => [index("reset_expiry").on(t.expires), uniqueIndex("one_reset").on(t.userId)]);
+
+export const emailFactors = sqliteTable("email_factors", {
+  userId: userId().primaryKey(),
+});
+export const authBuckets = sqliteTable("auth_buckets", {
+  key: text("key").primaryKey(),
+  started: integer("started").notNull(),
+  hits: real("hits").notNull(),
+  strikes: integer("strikes").notNull(),
+  until: integer("blocked_until").notNull(),
+  touched: integer("touched").notNull(),
+}, t => [index("bucket_age").on(t.touched)]);
+export const authAudit = sqliteTable("auth_audit", {
+  id: id(),
+  time: integer("time").notNull(),
+  subject: required("subject"),
+  network: required("network"),
+  action: required("action"),
+  outcome: required("outcome"),
+}, t => [index("audit_age").on(t.time), index("audit_network").on(t.network, t.time)]);
 
 export const accounts = sqliteTable("accounts", {
   id: id(),

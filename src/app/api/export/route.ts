@@ -1,0 +1,32 @@
+import { getSession } from "@/lib/account";
+import { getDb } from "@/db";
+import { exportSheet } from "@/lib/sheet/export";
+import { Validation } from "@/lib/sheet/mutate";
+
+export async function POST(request: Request) {
+  const url = new URL(request.url);
+  const failure = (text: string, status: number) =>
+    new Response(text, { status, headers: { "Cache-Control":"private, no-store" } });
+  if (request.headers.get("origin") !== new URL(process.env.BETTER_AUTH_URL || url.origin).origin)
+    return failure("Invalid download request.", 403);
+  const type = url.searchParams.get("type");
+  const id = Number(url.searchParams.get("id"));
+  if (!Number.isSafeInteger(id) || id < 1 || (type !== "character" && type !== "blueprint"))
+    return failure("Invalid sheet.", 400);
+  const session = await getSession();
+  if (!session) return failure("Sign in again to download a backup.", 401);
+  try {
+    const {name,stream} = await exportSheet(await getDb(),Number(session.user.id),id,type==="blueprint");
+    const safe = Array.from(name.replace(/[^\p{L}\p{N} _-]/gu,"_")).slice(0,100).join("");
+    const filename = encodeURIComponent(safe || "Sheet") + "." + type + ".json";
+    return new Response(stream, {headers:{
+      "Content-Type":"application/json; charset=utf-8",
+      "Content-Disposition":"attachment; filename=\"sheet."+type+".json\"; filename*=UTF-8''"+filename,
+      "Cache-Control":"private, no-store, no-transform",
+      "X-Content-Type-Options":"nosniff",
+      "X-Accel-Buffering":"no",
+    }});
+  } catch (error) {
+    return error instanceof Validation ? failure(error.message,400) : failure("Unable to download this sheet.",500);
+  }
+}

@@ -3,6 +3,8 @@ import { sheets, sheetAccess } from "@/db/schema";
 import type { getDb } from "@/db";
 import { readSheet, type Tx } from "./data";
 import { mutate, Validation } from "./mutate";
+import { copyEstimate, installStorage } from "@/db/storage";
+import { admit, meteredWrite } from "@/lib/storage";
 import { original } from "./version";
 
 type Database = Awaited<ReturnType<typeof getDb>>;
@@ -13,6 +15,7 @@ export async function checkRevision(
   user: number,
   blueprint = false,
 ) {
+  if (!Number.isSafeInteger(user) || user < 1) return null;
   const [current] = await db
     .select({
       revision: sheets.revision,
@@ -39,21 +42,24 @@ export async function checkRevision(
   };
 }
 
-// SQLite has a single writer. Queue sheet transactions before taking its lock,
-// so libSQL's synchronous lock wait can't block a pending worker callback.
-let tail: Promise<void> = Promise.resolve();
+// The source estimate excludes its replaceable name, system and image.
+export async function admitCopy(db: Database, actor: number, source?: number, own = true) {
+  await installStorage(db.$client);
+  await admit(db, actor, own ? actor : null);
+  if (source === undefined) return;
+  const estimate = await copyEstimate(db, actor, source);
+  if (estimate > 1) await admit(db, actor, actor, estimate);
+}
+
+// Metering shares the SQLite writer queue with authentication.
 export function sheetTransaction<T>(
   db: Database,
   work: (tx: Tx) => Promise<T>,
+  bulk = false,
+  actor?: number,
+  minimumCharge = 0,
 ) {
-  const write = tail.then(() =>
-    db.transaction(work, { behavior: "immediate" }),
-  );
-  tail = write.then(
-    () => {},
-    () => {},
-  );
-  return write;
+  return meteredWrite(db, work, bulk, undefined, undefined, actor, undefined, minimumCharge);
 }
 
 export function writeSheet(
@@ -82,7 +88,7 @@ export function writeSheet(
     if (form.get("action") === "execute" && updated.errors.length)
       throw new Validation("Event rolled back: " + updated.errors[0].message);
     return { conflict: false as const, data: updated, created };
-  });
+  }, false, user);
 }
 
 export const writeCharacter = writeSheet;

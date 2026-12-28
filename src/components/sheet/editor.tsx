@@ -290,7 +290,7 @@ export function Editor({
       {(kind === "Feature" || kind === "Event" || kind === "Variable") && (
         <Check
           name="hidden"
-          label="Hidden"
+          label="Hidden (reduces clutter only, not private)"
           checked={row && "hidden" in row && row.hidden}
         />
       )}

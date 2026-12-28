@@ -10,7 +10,7 @@ import {
   sheets,
 } from "@/db/schema";
 import { snapshot, readSheet } from "./data";
-import { sheetTransaction } from "./sync";
+import { admitCopy, sheetTransaction } from "./sync";
 import { Validation } from "./mutate";
 import { kinds, type Kind } from "./options";
 import { copyContent, createSheet, type Content } from "./create-character";
@@ -23,20 +23,19 @@ export async function duplicate(
   action: "clone" | "convert",
   form: FormData,
 ) {
+  if (!Number.isSafeInteger(id) || id < 1 || !["clone", "convert"].includes(action))
+    throw new Validation("Invalid request.");
+  const name = form.get("name"), image = form.get("image"), system = form.get("system");
+  if (typeof name !== "string" || !name.trim() || typeof image !== "string")
+    throw new Validation("Enter a name.");
+  await admitCopy(db, user, id);
   return sheetTransaction(db, async (tx) => {
-    if (!Number.isSafeInteger(id) || !["clone", "convert"].includes(action))
-      throw new Validation("Invalid request.");
     const source =
       (await snapshot(tx, id, user, false)) ??
       (await snapshot(tx, id, user, true));
     if (!source || (source.sheet.isBlueprint && action === "convert"))
       throw new Validation("Sheet unavailable.");
     const isBlueprint = action === "convert" || source.sheet.isBlueprint;
-    const name = form.get("name"),
-      image = form.get("image"),
-      system = form.get("system");
-    if (typeof name !== "string" || !name.trim() || typeof image !== "string")
-      throw new Validation("Enter a name.");
     if (!isBlueprint && (typeof system !== "string" || !system.trim()))
       throw new Validation("Enter a system.");
     const sheet = await createSheet(
@@ -51,7 +50,7 @@ export async function duplicate(
       source,
     );
     return { ...sheet, isBlueprint };
-  });
+  }, true, user);
 }
 
 export type Migration = {
@@ -78,6 +77,7 @@ export async function migrate(db: Database, user: number, request: Migration) {
   )
     throw new Validation("Invalid migration.");
   const moving = operation === "move";
+  if (!moving) await admitCopy(db, user, undefined, false);
   return sheetTransaction(db, async (tx) => {
     const source = await snapshot(tx, from, user, false);
     const target = from === to ? source : await snapshot(tx, to, user, false);
@@ -198,5 +198,5 @@ export async function migrate(db: Database, user: number, request: Migration) {
       await readSheet(tx, sheetId, user, false, true);
     }
     return renamed;
-  });
+  }, !moving, user);
 }

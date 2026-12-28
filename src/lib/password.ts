@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { hash, verify } from "@node-rs/argon2";
 import bcrypt from "bcrypt";
 
-export const minPassword = 15;
-export const maxPassword = 256;
+import { authPolicy } from "./server-policy";
+export const { minPassword, maxPassword } = authPolicy;
 
 export function passwordFits(password: string) {
   return password.length <= 2 * maxPassword && Array.from(password).length <= maxPassword;
@@ -26,8 +26,8 @@ export async function verifyPassword({ password, hash }: { password: string; has
 
 export function newPasswordError(password: string) {
   if (!password.trim()) return "Enter a password.";
-  if (!passwordFits(password)) return "Use at most 256 characters.";
-  if (Array.from(password).length < minPassword) return "Use at least 15 characters.";
+  if (!passwordFits(password)) return `Use at most ${maxPassword} characters.`;
+  if (Array.from(password).length < minPassword) return `Use at least ${minPassword} characters.`;
   const compact = password.toLowerCase().replace(/[\s._!@#$%-]/g, "");
   if (/^(?:password|passw0rd|qwerty|letmein|welcome|thecharacterbinder)+\d*$/.test(compact)
     || /^(?:1234567890)+\d{0,9}$/.test(compact) || /^(.{1,6})\1+$/u.test(compact)) {
@@ -42,7 +42,7 @@ export async function breachError(password: string) {
   try {
     const response = await fetch("https://api.pwnedpasswords.com/range/" + digest.slice(0, 5), {
       headers: { "Add-Padding": "true" },
-      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000),
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(authPolicy.breachTimeout),
     });
     if (!response.ok) return unavailable;
     const rows = (await response.text()).trim().split(/\r?\n/);

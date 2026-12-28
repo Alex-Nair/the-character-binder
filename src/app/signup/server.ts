@@ -1,14 +1,15 @@
 "use server";
+import { authPolicy } from "@/lib/server-policy";
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
-import { requestCode } from "@/lib/mail";
+import { requestCode, deliveryError } from "@/lib/mail";
 import { confirmCode } from "@/lib/recovery";
 import { createAuth } from "@/lib/auth";
-import { allowAttempt, retryMessage } from "@/lib/auth-limit";
+import { allowAttempt, loginOutcome } from "@/lib/auth-limit";
 import { breachError, newPasswordError } from "@/lib/password";
 import { findUser } from "@/lib/users";
 
@@ -24,18 +25,18 @@ export async function validateSignup(data: FormData) {
 
   if (!username) {
     errors.username = "Enter a username.";
-  } else if (Array.from(username).length < 3) {
-    errors.username = "Use at least 3 characters.";
+  } else if (Array.from(username).length < authPolicy.minUsername) {
+    errors.username = `Use at least ${authPolicy.minUsername} characters.`;
   }
 
   if (username.includes("@")) errors.username = "Usernames cannot contain @.";
-  if (Array.from(username).length > 100)
-    errors.username = "Use at most 100 characters.";
+  if (Array.from(username).length > authPolicy.maxIdentity)
+    errors.username = `Use at most ${authPolicy.maxIdentity} characters.`;
 
   if (!email) {
     errors.email = "Enter your email.";
-  } else if (email.length > 100) {
-    errors.email = "Use at most 100 characters.";
+  } else if (email.length > authPolicy.maxIdentity) {
+    errors.email = `Use at most ${authPolicy.maxIdentity} characters.`;
   } else if (!emailPattern.test(email)) {
     errors.email = "Enter a valid email address.";
   }
@@ -46,14 +47,16 @@ export async function validateSignup(data: FormData) {
   if (passwordError) errors.password = passwordError;
   if (Object.keys(errors).length) return errors;
 
-  if (!allowAttempt("signup", email)) return { email: retryMessage };
+  const attempt = await allowAttempt("signup", email);
+  if (typeof attempt !== "number") return { email: attempt.retry };
   if (await findUser("username", username))
     return { username: "That username is already taken." };
   const breach = await breachError(password);
   if (breach) return { password: breach };
-  return {
-    challenge: requestCode({ email: email.toLowerCase(), username, password }),
-  };
+  const challenge = await requestCode({ email: email.toLowerCase(), username, password });
+  if (challenge && typeof challenge !== "string") return { email: challenge.retry };
+  if (!challenge) return { email: deliveryError };
+  return { challenge };
 }
 
 export async function finishSignup(data: FormData) {
@@ -63,6 +66,8 @@ export async function finishSignup(data: FormData) {
     email: read("email").trim().toLowerCase(),
     password: read("password"),
   };
+  const attempt = await allowAttempt("verify", input.email);
+  if (typeof attempt !== "number") return { code: attempt.retry };
   const requestHeaders = await headers();
   const invalid = { code: "Invalid or expired code." };
   try {
@@ -92,5 +97,6 @@ export async function finishSignup(data: FormData) {
   } catch {
     return invalid;
   }
+  await loginOutcome(attempt, "success");
   redirect("/");
 }

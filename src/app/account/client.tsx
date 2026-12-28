@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useActionState,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -22,15 +23,26 @@ import { Input } from "@/components/ui/input";
 import { logout } from "@/lib/logout";
 import { Verification } from "@/components/verification";
 import {
+  endSession,
   finishEmail,
   changeAccount,
   type Errors,
   type Operation,
 } from "./server";
 
+export function EndSession({ id }: { id: number }) {
+  const [message, action, pending] = useActionState(async () => (await endSession(id)) ?? "", "");
+  return <form action={action}>
+    <button disabled={pending} className="cursor-pointer underline">Sign out this session</button>
+    {message && <p role="alert" className="text-destructive">{message}</p>}
+  </form>;
+}
+
 type Mode = Operation | "logout" | "warning";
 const labels = { username: "Username", email: "Email", password: "Password" };
 const titles = {
+  enable: "Turn on email two-step login?",
+  disable: "Turn off email two-step login?",
   username: "Edit username",
   email: "Edit email",
   password: "Edit password",
@@ -39,6 +51,8 @@ const titles = {
   delete: "Confirm account deletion",
 };
 const descriptions = {
+  enable: "Enter your password to confirm. We will send a code to your account email. Future logins will require a code.",
+  disable: "Enter your password to confirm. After email verification, future logins will only require your password.",
   username: "Choose a username with 3 to 100 characters.",
   email:
     "Enter your current password and a new email address of up to 100 characters.",
@@ -50,6 +64,7 @@ const descriptions = {
   delete: "Enter your username and password to confirm deletion.",
 };
 const fields = {
+  enable: ["current"], disable: ["current"],
   username: ["username"],
   email: ["current", "email"],
   password: ["current", "password"],
@@ -61,7 +76,11 @@ const fields = {
 export default function AccountClient({
   username,
   email,
+  mfa,
+  children,
 }: {
+  children: React.ReactNode;
+  mfa: boolean;
   username: string;
   email: string;
 }) {
@@ -119,14 +138,19 @@ export default function AccountClient({
       const result = await changeAccount(mode, data);
       if (result.challenge) {
         setChallenge({
-          email: String(data.get("email")),
+          email: mode === "email" ? String(data.get("email")) : email,
           token: result.challenge,
         });
         return;
       }
+      if (result.notice) {
+        open(null);
+        setNotice(result.notice);
+        return;
+      }
       if (Object.keys(result).length) return setErrors(result);
       setMode(null);
-      if (mode !== "delete") setNotice(labels[mode] + " changed successfully.");
+      if (mode in labels) setNotice(labels[mode as keyof typeof labels] + " changed successfully.");
     } catch (error) {
       unstable_rethrow(error);
       setErrors({ form: "Could not complete the request. Please try again." });
@@ -162,6 +186,15 @@ export default function AccountClient({
             </div>
           ))}
         </dl>
+        <label className="flex items-center gap-3 py-2">
+          <input type="checkbox" checked={mfa} disabled={pending}
+            onChange={() => open(mfa ? "disable" : "enable")} />
+          Email two-step login
+        </label>
+        <p className="text-sm text-muted-foreground">
+          Require a six-digit email code after your password. Changing this setting signs out other devices.
+        </p>
+        {children}
         <div className="grid gap-3 sm:grid-cols-2">
           <Button
             variant="outline"
@@ -199,7 +232,7 @@ export default function AccountClient({
             <DialogTitle>{titles[mode]}</DialogTitle>
             <DialogDescription>
               {challenge
-                ? "Verify your new email address."
+                ? "Enter the code to confirm this change."
                 : descriptions[mode]}
             </DialogDescription>
             {challenge ? (
@@ -208,13 +241,14 @@ export default function AccountClient({
                 cancel={() => open(null)}
                 verify={async (code) => {
                   const data = new FormData();
+                  if (mode === "enable" || mode === "disable") data.set("purpose", mode);
                   data.set("challenge", challenge.token);
                   data.set("email", challenge.email);
                   data.set("code", code);
                   const result = await finishEmail(data);
                   if (!result.code) {
                     open(null);
-                    setNotice("Email changed successfully.");
+                    setNotice(result.notice ?? (mode === "email" ? "Email changed successfully." : "Two-step login updated."));
                   }
                   return result;
                 }}
@@ -307,7 +341,7 @@ export default function AccountClient({
                           ? "Confirm deletion"
                           : mode === "logout"
                             ? "Confirm"
-                            : "Save changes"}
+                            : mode === "enable" || mode === "disable" ? "Yes, send code" : "Save changes"}
                   </Button>
                 </DialogFooter>
               </form>

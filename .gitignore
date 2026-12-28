@@ -43,3 +43,5 @@ next-env.d.ts
 # Local SQLite database and journal files
 /local.db
 /local.db-*
+
+AUTHENTICATION.md

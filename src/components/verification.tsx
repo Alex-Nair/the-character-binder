@@ -34,8 +34,8 @@ export function Verification({
   return (
     <form method="post" onSubmit={submit} className="space-y-4">
       <p className="wrap-anywhere">
-        If {email} is available, we’ve sent a six-digit code there. Enter it
-        within 10 minutes.
+        Check {email} for a six-digit code. Enter it
+        before it expires.
       </p>
       <label className="block">
         Verification code
@@ -75,3 +75,4 @@ export function Verification({
     </form>
   );
 }
+

@@ -1,43 +1,68 @@
 "use server";
-
+import { authPolicy } from "@/lib/server-policy";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { APIError } from "better-auth/api";
-import { getAuth } from "@/lib/auth";
-import { allowAttempt, retryMessage } from "@/lib/auth-limit";
-import { hashPassword, passwordFits } from "@/lib/password";
+import { getDb } from "@/db";
+import { allowAttempt, loginOutcome } from "@/lib/auth-limit";
+import { deliveryError, requestCode } from "@/lib/mail";
+import { completeLogin, loginState } from "@/lib/factors";
+import { hashPassword, passwordFits, verifyPassword } from "@/lib/password";
 import { findUser } from "@/lib/users";
 
 export async function validateLogin(data: FormData) {
-  const input = data.get("username");
-  const identifier = typeof input === "string" ? input.trim() : "";
+  const identifier = String(data.get("username") ?? "").trim();
   const password = data.get("password");
-  const errors: { username?: string; password?: string } = {};
-  if (!identifier) errors.username = "Enter your username or email.";
-  if (typeof password !== "string" || !password.trim()) {
-    errors.password = "Enter your password.";
-    return errors;
-  }
-  if (!identifier) return errors;
-
+  if (!identifier) return { username: "Enter your username or email." };
+  if (typeof password !== "string" || !password.trim()) return { password: "Enter your password." };
+  const user = identifier.length <= authPolicy.maxIdentity * 2
+    ? await findUser(identifier.includes("@") ? "email" : "username", identifier) : null;
+  const attempt = await allowAttempt("login", user?.email ?? identifier);
+  if (typeof attempt !== "number") return { username: attempt.retry };
+  const db = await getDb();
+  const state = user && await loginState(db, user.email);
   const invalid = { username: "Invalid input credentials." };
-  if (!passwordFits(password)) return invalid;
-  const user = await findUser(identifier.includes("@") ? "email" : "username", identifier);
-  if (!allowAttempt("login", user?.email ?? identifier)) return { username: retryMessage };
-  // Perform password hashing for unknown users without selecting a fallback account.
-  if (!user) {
-    await hashPassword(password);
+  if (!state || !passwordFits(password)) {
+    if (!state && passwordFits(password)) await hashPassword(password);
+    await loginOutcome(attempt, "invalid");
     return invalid;
   }
-  const auth = await getAuth();
-  try {
-    await auth.api.signInEmail({
-      headers: await headers(),
-      body: { email: user.email, password },
-    });
-  } catch (error) {
-    if (error instanceof APIError && error.statusCode === 401) return invalid;
-    throw error;
+  if (state.purpose) {
+    if (!await verifyPassword({ password, hash: state.binding })) {
+      await loginOutcome(attempt, "invalid");
+      return invalid;
+    }
+    const challenge = await requestCode(state);
+    if (challenge && typeof challenge !== "string") return { username: challenge.retry };
+    await loginOutcome(attempt, challenge ? "challenge" : "delivery-error");
+    return challenge ? { challenge, email: state.email } : { username: deliveryError };
   }
+  try {
+    await completeLogin(db, state, password, await headers());
+  } catch {
+    await loginOutcome(attempt, "invalid");
+    return invalid;
+  }
+  await loginOutcome(attempt, "success");
+  redirect("/");
+}
+
+export async function finishLogin(data: FormData) {
+  const email = String(data.get("email") ?? "").toLowerCase();
+  const attempt = await allowAttempt("verify", email);
+  if (typeof attempt !== "number") return { code: attempt.retry };
+  const db = await getDb();
+  const state = await loginState(db, email);
+  const password = String(data.get("password") ?? "");
+  let ok = false;
+  try {
+    if (state?.purpose && passwordFits(password))
+      ok = await completeLogin(db, state, password, await headers(), {
+        token: String(data.get("challenge")), code: String(data.get("code")),
+      });
+  } catch {
+    ok = false;
+  }
+  await loginOutcome(attempt, ok ? "success" : "invalid");
+  if (!ok) return { code: "Invalid or expired code. Try again or restart login." };
   redirect("/");
 }

@@ -28,7 +28,9 @@ insert into features values(1,1,'Core','','White',0,'ALWAYS ENABLED','','','hp=4
       (await client.execute("select value from statistics")).rows[0].value;
     const reader = await read(2);
     assert.equal(reader.Statistic[0].value, 42);
-    assert.equal(reader.Feature.length, 0);
+    assert.equal(reader.Feature.length, 1);
+    assert.equal(reader.Feature[0].concealed, true);
+    assert.equal(reader.Feature[0].functionCode, "");
     assert.equal(await value(), 80);
     await client.execute("update features set function_code='hp=5;bad++'");
     assert.deepEqual((await read(1)).errors.map(e => e.message), ["Unknown reference: bad"]);

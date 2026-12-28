@@ -1,11 +1,14 @@
 import { z } from "zod";
+import { backupChunks } from "./backup-stream";
 import { createHash } from "node:crypto";
 import { colours, icons, states } from "./options";
 import { createSheet, type Source, type Content } from "./create-character";
 import { sheetTransaction } from "./sync";
 import type { getDb } from "@/db";
 import { Validation } from "./mutate";
-import { backupLimit } from "./backup-limit";
+import { installStorage } from "@/db/storage";
+import { admit } from "../storage";
+import { backupLimit, sizeError } from "./backup-limit";
 
 const text = z
   .string()
@@ -66,48 +69,11 @@ function checksum(json: string) {
 }
 function checkSize(size: number) {
   if (!size || size > backupLimit)
-    throw new Validation("Choose a non-empty JSON backup up to 960 KiB.");
+    throw new Validation(sizeError);
 }
+// In-memory convenience for fixtures and measurement. HTTP uses backupStream.
 export function encodeBackup(source: Source) {
-  const { name, image, system, isBlueprint } = source.sheet;
-  const categoryIds = new Map(source.cats.map((c, i) => [c.id, i + 1]));
-  const sectionIds = new Map(source.groups.map((s, i) => [s.id, i + 1]));
-  function entries<T extends { id: number; sectionId: number }>(rows: T[]) {
-    return rows.map((row, i) => ({
-      ...row,
-      id: i + 1,
-      sectionId: sectionIds.get(row.sectionId),
-    }));
-  }
-  const sheet = {
-    format: "the-character-binder",
-    version: 1,
-    type: isBlueprint ? "blueprint" : "character",
-    name,
-    image,
-    system,
-    cats: source.cats.map(({ id, name, icon, sortOrder }) => ({
-      id: categoryIds.get(id),
-      name,
-      icon,
-      sortOrder,
-    })),
-    groups: source.groups.map((row) => ({
-      ...row,
-      id: sectionIds.get(row.id),
-      categoryId: categoryIds.get(row.categoryId),
-    })),
-    stats: entries(source.stats),
-    vars: entries(source.vars),
-    feats: entries(source.feats),
-    actions: entries(source.actions),
-  };
-  const json = JSON.stringify({
-    sheet,
-    checksum: checksum(JSON.stringify(sheet)),
-  });
-  checkSize(Buffer.byteLength(json));
-  return json;
+  return Array.from(backupChunks(source)).join("");
 }
 
 export function decodeBackup(json: string, blueprint: boolean) {
@@ -185,14 +151,29 @@ export function decodeBackup(json: string, blueprint: boolean) {
   }
 }
 
-export function restoreBackup(
+export async function restoreBackup(
   db: Awaited<ReturnType<typeof getDb>>,
   ownerId: number,
   json: string,
   blueprint: boolean,
 ) {
+  const wireBytes = Buffer.byteLength(json);
+  checkSize(wireBytes);
+  await installStorage(db.$client);
+  await admit(db, ownerId, null, wireBytes);
   const { content, fields } = decodeBackup(json, blueprint);
+  // Count a conservative lower bound from validated rows before SQL insertion.
+  let bytes = 24;
+  for (const rows of Object.values(content)) {
+    for (const row of rows) {
+      bytes += 24;
+      for (const value of Object.values(row))
+        if (typeof value === "string") bytes += Buffer.byteLength(value);
+    }
+  }
+  await admit(db, ownerId, ownerId, bytes);
   return sheetTransaction(db, (tx) =>
     createSheet(tx, { ...fields, ownerId }, content),
+    true, ownerId, wireBytes,
   );
 }

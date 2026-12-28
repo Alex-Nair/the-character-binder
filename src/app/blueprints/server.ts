@@ -4,7 +4,9 @@ import { listSheets } from "@/lib/sheet/list";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
-import { sheets } from "@/db/schema";
+import { createSheet } from "@/lib/sheet/create-character";
+import { admitCopy, sheetTransaction } from "@/lib/sheet/sync";
+import { Validation } from "@/lib/sheet/mutate";
 import { getSession } from "@/lib/account";
 
 async function requireUserId() {
@@ -30,9 +32,15 @@ export async function createBlueprint(data: FormData) {
   if (!name) return { name: "Enter a blueprint name." };
 
   const db = await getDb();
-  const [blueprint] = await db.insert(sheets)
-    .values({ ownerId, name, system: null, image, isBlueprint: true })
-    .returning({ id: sheets.id });
+  let blueprint;
+  try {
+    await admitCopy(db, ownerId);
+    blueprint = await sheetTransaction(db, tx => createSheet(tx,
+      { ownerId, name, system: null, image, isBlueprint: true }, null), true);
+  } catch (error) {
+    if (error instanceof Validation) return { name: error.message };
+    throw error;
+  }
   revalidatePath("/blueprints");
   redirect(`/blueprints/${blueprint.id}`);
 }

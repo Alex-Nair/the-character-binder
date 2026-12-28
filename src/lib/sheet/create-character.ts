@@ -9,13 +9,14 @@ import {
   variables,
 } from "@/db/schema";
 import { snapshot, type Tx } from "./data";
-import { sheetTransaction } from "./sync";
+import { admitCopy, sheetTransaction } from "./sync";
 
-export function insertCharacter(
+export async function insertCharacter(
   db: Awaited<ReturnType<typeof getDb>>,
   fields: { ownerId: number; name: string; system: string; image: string },
   blueprintId: number | null,
 ) {
+  await admitCopy(db, fields.ownerId, blueprintId ?? undefined);
   return sheetTransaction(db, async (tx) => {
     // Recheck access and copy raw definitions, including scripts hidden from readers.
     const source =
@@ -24,7 +25,7 @@ export function insertCharacter(
         : await snapshot(tx, blueprintId, fields.ownerId, true);
     if (blueprintId !== null && !source) return null;
     return createSheet(tx, { ...fields, isBlueprint: false }, source);
-  });
+  }, true);
 }
 
 export type Source = NonNullable<Awaited<ReturnType<typeof snapshot>>>;

@@ -18,7 +18,7 @@ export default function Client() {
           <h1 className="text-2xl font-bold">Check your email</h1>
           <p role="status">
             If that email is registered, you’ll receive a link to reset your
-            password. The link expires in 10 minutes.
+            password. Use the link before it expires.
           </p>
           {back}
         </Card>

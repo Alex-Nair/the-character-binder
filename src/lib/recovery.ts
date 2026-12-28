@@ -5,8 +5,8 @@ import {
   randomInt,
   timingSafeEqual,
 } from "node:crypto";
-import { and, eq, gt, lt, lte, sql } from "drizzle-orm";
-import type { getDb } from "@/db";
+import { and, eq, exists, gt, lt, lte, or, sql } from "drizzle-orm";
+import { authWrite, type DB, type Tx } from "@/db/auth-storage";
 import {
   users,
   accounts,
@@ -16,9 +16,23 @@ import {
 } from "@/db/schema";
 import { hashPassword } from "./password";
 
-type DB = Awaited<ReturnType<typeof getDb>>;
-type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
-const ttl = 600_000;
+
+import { authPolicy } from "./server-policy";
+const ttl = authPolicy.ttl;
+
+export async function cleanChallenges(tx: Tx) {
+  const now = Date.now();
+  await tx.delete(codes).where(or(lte(codes.expires, now), gt(codes.attempts, authPolicy.codeAttempts - 1)));
+  await tx.delete(resets).where(lte(resets.expires, now));
+}
+// A failed send can race a resend. Retire only the token that failed.
+export function discardChallenge(db: DB, kind: "code" | "reset", token: string) {
+  return authWrite(db, async tx => {
+    if (kind === "code") await tx.delete(codes).where(eq(codes.token, digest(token)));
+    else await tx.delete(resets).where(eq(resets.token, digest(token)));
+  });
+}
+
 export const newToken = () => randomBytes(32).toString("base64url");
 const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
@@ -31,12 +45,12 @@ function mac(...values: unknown[]) {
 }
 export type Challenge =
   | { email: string; username: string; password: string; userId?: never }
-  | { email: string; userId: number; sessionId: string; oldEmail: string };
+  | { email: string; userId: number; sessionId: string; oldEmail: string; purpose?: "enable" | "disable" | "login" | "legacy"; binding?: string };
 function proof(token: string, code: string, input: Challenge) {
   return input.userId === undefined
     ? mac("signup", token, code, input.email, input.username, input.password)
     : mac(
-        "change",
+        input.purpose ?? "change", input.binding,
         token,
         code,
         input.email,
@@ -45,25 +59,38 @@ function proof(token: string, code: string, input: Challenge) {
         input.oldEmail,
       );
 }
-export async function issueCode(db: DB, input: Challenge, token: string) {
-  await db.delete(codes).where(lte(codes.expires, Date.now()));
+const recipient = (email: string) => mac("recipient", email.toLowerCase());
+export async function invalidate(tx: Tx, userId: number, email: string) {
+  await tx.delete(codes).where(or(eq(codes.userId, userId), eq(codes.emailKey, recipient(email))));
+  await tx.delete(resets).where(eq(resets.userId, userId));
+}
+export function issueCode(db: DB, input: Challenge, token: string) {
+  return authWrite(db, tx => createCode(tx, input, token));
+}
+async function createCode(db: Tx, input: Challenge, token: string) {
+  await cleanChallenges(db);
   const [exists] = await db
     .select({ id: users.id })
     .from(users)
-    .where(sql`${users.email} = ${input.email} COLLATE NOCASE`);
-  // Keep failed verification work the same even when delivery is suppressed.
+    .where(sql`lower(${users.email}) = ${input.email.toLowerCase()}`);
+  // A signup for an existing address must never cancel its owner's login code.
+  if (input.userId !== undefined && input.purpose) {
+    if (exists?.id !== input.userId) return;
+  } else if (exists) return;
+  const emailKey = recipient(input.email);
+  await db.delete(codes).where(or(eq(codes.emailKey, emailKey),
+    input.userId === undefined ? undefined : eq(codes.userId, input.userId)));
   const code = randomInt(1000000).toString().padStart(6, "0");
   await db
     .insert(codes)
     .values({
       token: digest(token),
-      proof: exists
-        ? randomBytes(32).toString("hex")
-        : proof(token, code, input),
+      emailKey,
+      proof: proof(token, code, input),
       userId: input.userId,
       expires: Date.now() + ttl,
     });
-  if (!exists) return code;
+  return code;
 }
 
 // Count an attempt and consume a valid proof in the same transaction as the change.
@@ -74,9 +101,10 @@ export async function confirmCode(
   code: string,
   commit: (tx: Tx) => Promise<void>,
 ) {
-  if (!/^[\w-]{43}$/.test(token)) return false;
-  return db.transaction(
+  if (typeof token !== "string" || typeof code !== "string" || !/^[\w-]{43}$/.test(token)) return false;
+  return authWrite(db,
     async (tx) => {
+      await cleanChallenges(tx);
       const [row] = await tx
         .update(codes)
         .set({ attempts: sql`${codes.attempts}+1` })
@@ -84,7 +112,7 @@ export async function confirmCode(
           and(
             eq(codes.token, digest(token)),
             gt(codes.expires, Date.now()),
-            lt(codes.attempts, 3),
+            lt(codes.attempts, authPolicy.codeAttempts),
           ),
         )
         .returning();
@@ -95,13 +123,17 @@ export async function confirmCode(
           Buffer.from(row.proof),
           Buffer.from(proof(token, code, input)),
         )
-      )
+      ) {
+        if (row && row.attempts >= authPolicy.codeAttempts) await tx.delete(codes).where(eq(codes.id, row.id));
         return false;
-      await tx.delete(codes).where(eq(codes.id, row.id));
+      }
+      if (row.expires <= Date.now()) return false;
+      if (input.userId !== undefined) await invalidate(tx, input.userId, input.email);
+      else await tx.delete(codes).where(eq(codes.id, row.id));
       await commit(tx);
       return true;
     },
-    { behavior: "immediate" },
+
   );
 }
 
@@ -119,18 +151,23 @@ export async function changeEmail(
         and(
           eq(users.id, input.userId),
           eq(users.email, input.oldEmail),
-          sql`exists(select 1 from ${sessions} where ${sessions.id}=${Number(input.sessionId)} and ${sessions.userId}=${input.userId} and ${sessions.expiresAt} > unixepoch())`,
+          exists(tx.select({ id: sessions.id }).from(sessions).where(and(
+            eq(sessions.id, Number(input.sessionId)), eq(sessions.userId, input.userId),
+            gt(sessions.expiresAt, new Date()),
+          ))),
         ),
       )
       .returning({ id: users.id });
     if (!changed) throw new Error("Stale session");
-    await tx.delete(resets).where(eq(resets.userId, input.userId));
-    await tx.delete(codes).where(eq(codes.userId, input.userId));
+    await invalidate(tx, input.userId, input.oldEmail);
   });
 }
 
-export async function issueReset(db: DB, email: string) {
-  await db.delete(resets).where(lte(resets.expires, Date.now()));
+export function issueReset(db: DB, email: string) {
+  return authWrite(db, tx => createReset(tx, email));
+}
+async function createReset(db: Tx, email: string) {
+  await cleanChallenges(db);
   const [user] = await db
     .select({ id: users.id, email: users.email, password: accounts.password })
     .from(users)
@@ -138,8 +175,9 @@ export async function issueReset(db: DB, email: string) {
       accounts,
       and(eq(users.id, accounts.userId), eq(accounts.providerId, "credential")),
     )
-    .where(sql`${users.email} = ${email} COLLATE NOCASE`);
+    .where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
   if (!user?.password) return;
+  await db.delete(resets).where(eq(resets.userId, user.id));
   const token = newToken();
   await db
     .insert(resets)
@@ -175,21 +213,26 @@ export async function resetTarget(db: DB | Tx, token: string) {
 }
 export async function redeem(db: DB, token: string, password: string) {
   const hash = await hashPassword(password);
-  return db.transaction(
+  return authWrite(db,
     async (tx) => {
+      await cleanChallenges(tx);
       const id = await resetTarget(tx, token);
       if (!id) return false;
+      const [claimed] = await tx.delete(resets).where(and(
+        eq(resets.token, digest(token)), gt(resets.expires, Date.now()),
+      )).returning();
+      if (!claimed || claimed.expires <= Date.now()) return false;
+      const [owner] = await tx.select({ email: users.email }).from(users).where(eq(users.id, id));
       await tx
         .update(accounts)
         .set({ password: hash })
         .where(
           and(eq(accounts.userId, id), eq(accounts.providerId, "credential")),
         );
-      await tx.delete(resets).where(eq(resets.userId, id));
-      await tx.delete(codes).where(eq(codes.userId, id));
+      await invalidate(tx, id, owner.email);
       await tx.delete(sessions).where(eq(sessions.userId, id));
       return true;
     },
-    { behavior: "immediate" },
+
   );
 }
