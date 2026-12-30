@@ -55,7 +55,7 @@ test("exact quota permits equal-size HP edits, backup and removal while rejectin
   await meteredWrite(db,tx=>tx.run(sql`update statistics set value=1`),false,limits);
   const grow=tx=>tx.run(sql`update sheets set name=name||'x' where id=2`);
   await assert.rejects(meteredWrite(db,grow,false,limits),/storage allowance/);
-  await assert.rejects(meteredWrite(db,grow,false,{...policy,aggregateBytes:accountBytes}),/nearly full/);
+  await assert.rejects(meteredWrite(db,grow,false,{...policy,aggregateBytes:accountBytes}),/Unable to save this change right now/);
   const source=await db.transaction(tx=>snapshot(tx,2,1,false));
   assert.equal(source.sheet.name,"Character");
   assert.ok(decodeBackup(encodeBackup(source),false));
@@ -155,7 +155,12 @@ test("cascaded party links release their charge on sheet deletion",async t=>{
 import { reconcileStorage, saveBudget } from "../src/db/storage.ts";
 import { exportSheet } from "../src/lib/sheet/export.ts";
 import { spend } from "../src/lib/storage.ts";
-import { readUpload,backupLimit } from "../src/lib/sheet/backup-limit.ts";
+import { uploadChunks,backupLimit } from "../src/lib/sheet/backup-limit.ts";
+async function readUpload(request){
+  let length=0;
+  for await(const part of uploadChunks(request)) length+=part.length;
+  return {length};
+}
 import { writeSheet,checkRevision } from "../src/lib/sheet/sync.ts";
 import { maintain } from "../scripts/maintenance.mjs";
 import { installAuthStorage } from "../src/db/auth-storage.ts";
@@ -230,15 +235,15 @@ test("restore counts streamed bytes independently of declared length and rejects
   assert.equal((await readUpload(request("a".repeat(backupLimit)))).length,backupLimit);
 });
 
-test("physical warning permits growth, hard threshold rolls back, deletion bypasses both",async t=>{
+test("low space is silent, hard threshold rolls back, deletion bypasses both",async t=>{
   const db=await setup(t);
   const start=await usage(db,1);
   const log=t.mock.method(console,"warn",()=>{});
   const grow=freeFraction=>meteredWrite(db,tx=>tx.run(sql`update sheets set name=name||'a' where id=1`),
     false,policy,Date.now,1,async()=>({freeFraction,databaseBytes:500}));
-  await grow(policy.warnFreeFraction);
-  assert.equal(log.mock.callCount(),1);
-  for(const free of [policy.minimumFreeFraction,0]) await assert.rejects(grow(free),/nearly full/);
+  await grow(0.12);
+  for(const free of [policy.minimumFreeFraction,0]) await assert.rejects(grow(free),/Unable to save this change right now/);
+  assert.equal(log.mock.callCount(),0);
   assert.equal(await usage(db,1),start+1);
   await meteredWrite(db,tx=>tx.run(sql`delete from sheets where id=2`),false,policy,Date.now,1,
     async()=>assert.fail("deletion consulted the growth limit"));
@@ -393,4 +398,71 @@ test("raw restore cap follows the creation ceiling and excludes one extra byte",
   assert.equal(backupLimit,policy.hardBytes);
   const request=new Request("https://example.org",{method:"POST",headers:{"content-length":String(policy.hardBytes+1)},body:"{}"});
   await assert.rejects(readUpload(request),/up to 50 MB/);
+});
+
+import { fitsRestore } from "../src/lib/sheet/export.ts";
+import { restoreStream } from "../src/lib/sheet/restore-stream.ts";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("both logical and encoded sizes must fit before sending a standard attachment",()=>{
+  assert.equal(fitsRestore(["A","世"],4,4),true);
+  assert.equal(fitsRestore(["A","世","B"],4,4),false);
+  assert.equal(fitsRestore(["A"],5,4),false);
+});
+test("streamed restore releases staged data on abort and rejects checksum failures without spending tokens",async t=>{
+  const db=await setup(t);
+  const root=await mkdtemp(join(tmpdir(),"binder-stage-test-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  let stagePresent=false;
+  const stream=new ReadableStream({
+    start(controller){
+      controller.enqueue(new TextEncoder().encode('{"sheet":{"cats":[{"id":1,"name":"Demo","icon":"","sortOrder":0},'));
+    },
+    async pull(controller){
+      const dirs=await readdir(root);
+      if(dirs.length && (await readdir(join(root,dirs[0]))).includes("cats")) stagePresent=true;
+      controller.error(Error("disconnect"));
+    }
+  },{highWaterMark:0});
+  const request=new Request("https://example.org",{method:"POST",body:stream,duplex:"half"});
+  await assert.rejects(restoreStream(db,1,request,true,root),/Unable to read/);
+  assert.ok(stagePresent);
+  assert.equal(request.body.locked,false);
+  assert.deepEqual(await readdir(root),[]);
+  const source=await db.transaction(tx=>snapshot(tx,1,1,true));
+  const body=encodeBackup(source).replace("Life","Lost");
+  await assert.rejects(restoreStream(db,1,new Request("https://example.org",{method:"POST",body}),true,root),/Invalid or damaged/);
+  assert.deepEqual(await readdir(root),[]);
+  assert.equal(await loadBudget(db,1),undefined);
+  assert.equal((await db.$client.execute("select count(*) n from sheets")).rows[0].n,2);
+});
+
+test("streamed insert crosses batches, preserves split UTF-8 and rolls back on late insertion failure",async t=>{
+  const db=await setup(t);
+  const source=await db.transaction(tx=>snapshot(tx,1,1,true));
+  source.feats=Array.from({length:61},(_,i)=>({...source.feats[0],id:i+1,name:"Feat "+i,description:"🪓 "+i}));
+  const json=encodeBackup(source);
+  const bytes=Buffer.from(json);
+  const request=()=>new Request("https://example.org",{method:"POST",duplex:"half",body:new ReadableStream({
+    start(controller){
+      const split=bytes.indexOf("🪓")+1;
+      controller.enqueue(bytes.subarray(0,split));
+      controller.enqueue(bytes.subarray(split));
+      controller.close();
+    }
+  })});
+  const root=await mkdtemp(join(tmpdir(),"binder-batch-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await db.$client.execute("create trigger reject_late before insert on features when new.name='Feat 60' begin select raise(abort,'test late failure'); end");
+  await assert.rejects(restoreStream(db,2,request(),true,root),e=>String(e.cause??e).includes("test late failure"));
+  assert.deepEqual(await readdir(root),[]);
+  assert.equal(await usage(db,2),0);
+  assert.equal(await loadBudget(db,2),undefined);
+  assert.equal((await db.$client.execute("select count(*) n from features")).rows[0].n,1);
+  await db.$client.execute("drop trigger reject_late");
+  const copy=await restoreStream(db,2,request(),true,root);
+  assert.deepEqual(await readdir(root),[]);
+  assert.equal(encodeBackup(await db.transaction(tx=>snapshot(tx,copy.id,2,true))),json);
 });

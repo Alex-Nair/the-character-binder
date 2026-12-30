@@ -3,7 +3,7 @@ import { getSession } from "@/lib/account";
 import { getDb } from "@/db";
 import { admit } from "@/lib/storage";
 import { restoreBackup } from "@/lib/sheet/backup";
-import { backupLimit, sizeError, readUpload } from "@/lib/sheet/backup-limit";
+import { backupLimit, sizeError } from "@/lib/sheet/backup-limit";
 import { Validation } from "@/lib/sheet/mutate";
 
 export async function POST(request: Request) {
@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     if (declared > backupLimit) throw new Validation(sizeError);
     await admit(db, user, user);
     if (declared > 1) await admit(db, user, null, declared);
-    const sheet = await restoreBackup(db, user, await readUpload(request), type === "blueprint");
+    const sheet = await restoreBackup(db, user, request, type === "blueprint");
     revalidatePath("/" + type + "s");
     return Response.json({ id: sheet.id });
   } catch (error) {

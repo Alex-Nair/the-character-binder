@@ -76,7 +76,10 @@ export function* backupChunks(source: Source) {
 }
 
 export function backupStream(source: Source) {
-  const parts = backupChunks(source);
+  return streamChunks(backupChunks(source));
+}
+
+export function streamChunks(parts: Generator<string, void>) {
   const encoder = new TextEncoder();
   return new ReadableStream<Uint8Array>({
     pull(controller) {

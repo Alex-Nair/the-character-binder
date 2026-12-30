@@ -179,7 +179,7 @@ export default function Client({ groups, characters }: Props) {
                     ? `Type “${party?.name}” to confirm deletion.`
                     : mode === "add"
                       ? `Choose a character for ${party?.name}.`
-                      : "Only you can see this party."}
+                      : ""}
             </DialogDescription>
             <form
               className="space-y-4"

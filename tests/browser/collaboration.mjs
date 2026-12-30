@@ -136,6 +136,19 @@ try {
   assert.equal((await send(peer.context())).status(),401);
   assert.equal((await db.$client.execute("select count(*) n from sheets")).rows[0].n,2);
   console.log("PASS live HTTP session expiry, guest, media type and origin checks");
+  // Grow the sheet after the editor loads. JSON escaping takes this field past
+  // 50 MB even though it consumes only about 25 MB of logical storage.
+  await click(owner,"Character settings");
+  await meteredWrite(db,tx=>tx.run(sql`update sheets set image=${'"'.repeat(25000001)} where id=2`));
+  await click(owner,"Download JSON");
+  await visible(button(owner,"Download offline archive"));
+  assert.match(await owner.getByRole("alert").last().innerText(),/offline use only/);
+  const archive=owner.waitForEvent("download",{timeout:60000});
+  await click(owner,"Download offline archive");
+  const archived=await archive;
+  assert.match(archived.suggestedFilename(),/offline-archive.json$/);
+  assert.equal(await archived.failure(),null);
+  console.log("PASS oversized JSON requires explicit offline archive selection");
 } finally {
   await browser?.close();
   if(server && server.exitCode===null){

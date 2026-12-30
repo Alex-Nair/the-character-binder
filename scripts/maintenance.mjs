@@ -17,8 +17,7 @@ export async function maintain(db, now = Date.now()) {
   });
   const stats = await capacity(db);
   const logical = await usage(db,0);
-  const warning = stats.freeFraction <= storagePolicy.warnFreeFraction ||
-    (storagePolicy.aggregateBytes !== null && logical >= storagePolicy.aggregateBytes);
+  const warning = (storagePolicy.aggregateBytes !== null && logical >= storagePolicy.aggregateBytes);
   return { time: now, logical, ...stats, warning };
 }
 

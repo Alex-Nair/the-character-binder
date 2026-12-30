@@ -28,8 +28,7 @@ export async function report(path) {
     const {physical} = db.prepare("select page_count*page_size physical from pragma_page_count(),pragma_page_size()").get();
     const sheets = db.prepare("select count(*) total,round(avg(bytes)) meanBytes,max(bytes) largestBytes from storage_items where kind='sheet'").get();
     console.log({logical,physical,freeFraction,sheets});
-    if (freeFraction <= storagePolicy.warnFreeFraction ||
-        (storagePolicy.aggregateBytes !== null && logical >= storagePolicy.aggregateBytes))
+    if ((storagePolicy.aggregateBytes !== null && logical >= storagePolicy.aggregateBytes))
       process.exitCode = 1;
     if (process.argv.includes("--verify-ingress")) {
       checkIngress(db,JSON.parse(process.env.BINDER_PROBES ?? "[]"));

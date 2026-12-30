@@ -181,7 +181,7 @@ export function Editor({
           <Field label="Subtitle">
             <Input name="subtitle" defaultValue={feat?.subtitle} />
           </Field>
-          <Field label="Description (*italic*, **bold**, <hr>)">
+          <Field label="Description">
             <textarea
               aria-describedby="indent-hint"
               onKeyDown={indent}
@@ -199,17 +199,9 @@ export function Editor({
               spellCheck={false}
               className={control + " font-mono"}
               name="functionCode"
-              placeholder={
-                kind === "Event"
-                  ? "param amount: number\nhealth -= amount"
-                  : undefined
-              }
               defaultValue={feat?.functionCode}
             />
           </Field>
-          <p id="indent-hint" className="text-xs text-muted-foreground">
-            Tab indents. Press Esc then Tab to move to the next field.
-          </p>
           <Check
             name="hideDescription"
             label="Hide description"
@@ -240,10 +232,7 @@ export function Editor({
               </Field>
             </>
           ) : (
-            <p className="text-muted-foreground">
-              Declare parameters at the top, one per line. Types: string,
-              number, boolean, list.
-            </p>
+            <div></div>
           )}
         </>
       ) : (
@@ -290,7 +279,7 @@ export function Editor({
       {(kind === "Feature" || kind === "Event" || kind === "Variable") && (
         <Check
           name="hidden"
-          label="Hidden (reduces clutter only, not private)"
+          label="Hidden"
           checked={row && "hidden" in row && row.hidden}
         />
       )}

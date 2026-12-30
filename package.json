@@ -13,6 +13,7 @@
     "@base-ui/react": "^1.10.0",
     "@libsql/client": "^0.18.0",
     "@node-rs/argon2": "^2.2.2",
+    "@streamparser/json": "0.0.26",
     "bcrypt": "^6.0.0",
     "better-auth": "^1.7.31",
     "class-variance-authority": "^0.7.1",

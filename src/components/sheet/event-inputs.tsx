@@ -48,7 +48,7 @@ export function EventInputs({
   const { params, error } = parameters(source);
   if (error) return <p className="text-destructive">{error}</p>;
   if (!params.length)
-    return <p>{test ? "Test" : "Execute"} this event with no parameters?</p>;
+    return <p>{test ? "Test" : "Execute"} this event?</p>;
   return params.map(({ name, type }) => {
     const key = "param." + name;
     if (type === "list") return <ListField key={key} name={name} />;

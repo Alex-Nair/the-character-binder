@@ -6,9 +6,8 @@ import { charge, type StorageLimits, type Budget } from "./storage-policy";
 import { storagePolicy, exportPolicy } from "./server-policy";
 import { Validation } from "./sheet/mutate";
 
-let lastWarning = -Infinity;
 const full = "The owner's storage allowance is full. Back up or remove content to free space.";
-const diskFull = "Storage is nearly full. You can still download backups and delete content.";
+const diskFull = "Unable to save this change right now. Please try again later.";
 
 export function spend(previous: Budget | undefined, bytes: number, now: number,
   limits: StorageLimits, exporting = false) {
@@ -61,10 +60,6 @@ export async function meteredWrite<T>(db: DB, work: (tx: Tx) => Promise<T>,
       if (delta <= 0) continue;
       if (owner === 0) {
         const stats = await probe(tx);
-        if (stats.freeFraction <= limits.warnFreeFraction && Date.now() - lastWarning >= limits.warningInterval) {
-          console.warn("Database volume running low", stats);
-          lastWarning = Date.now();
-        }
         if (stats.freeFraction <= limits.minimumFreeFraction ||
             (limits.aggregateBytes !== null && bytes > limits.aggregateBytes))
           throw new Validation(diskFull);

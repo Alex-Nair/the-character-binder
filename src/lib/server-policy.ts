@@ -13,8 +13,6 @@ export const storagePolicy = {
   pressuredBurst: 2, // Same interval when over the soft threshold.
   // No physical disk size assumed. Keep a reserve relative to the SQLite volume.
   minimumFreeFraction: 0.05,
-  warnFreeFraction: 0.15,
-  warningInterval: 5 * minute, // Throttle repeated low-space messages per process.
   aggregateBytes: null as number | null, // Optional logical ceiling across all owners.
   streamChars: 16384, // Bound serialization chunks, including individual long descriptions.
   busyMs: 5000, // SQLite lock wait across processes.

@@ -12,19 +12,16 @@ export function DownloadBackup({sheet, limit}: {
   const [error,setError] = useState("");
   const type = sheet.isBlueprint ? "blueprint" : "character";
   const target = "backup-" + sheet.id;
+  const archive = error.startsWith("ARCHIVE: ");
   return (
-    <form method="post" action={`/api/export?id=${sheet.id}&type=${type}`}
-      target={target} onSubmit={()=>setError("")} className="grid gap-2">
-      <p className="text-xs text-muted-foreground">
-        Check the downloaded file size. Backups larger than {limit / 1000000} MB
-        cannot be restored on this site. Keep the original sheet until you verify the backup.
-      </p>
-      <Button type="submit" variant="outline">Download JSON</Button>
+    <form method="post" action={`/api/export?id=${sheet.id}&type=${type}${archive ? "&archive=1" : ""}`}
+      target={target} onSubmit={()=>{ if (!archive) setError(""); }} className="grid gap-2">
+      <Button type="submit" variant="outline">{archive ? "Download offline archive" : "Download JSON"}</Button>
       <iframe hidden name={target} title="Backup response" onLoad={event=>{
         const text = event.currentTarget.contentDocument?.body?.textContent;
         if (text) setError(text.slice(0,200));
       }} />
-      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-destructive">{archive ? error.slice(9) : error}</p>}
     </form>
   );
 }
@@ -75,6 +72,10 @@ export function LoadBackup({
           }
         }}
       />
+      <hr />
+      <p className="mt-2 mb-2 text-xs text-muted-foreground">
+       Alternatively, you can use a local JSON file to make a new {blueprint ? "blueprint" : "character"}, so long as said JSON file was downloaded from this website and remained unedited.
+      </p>
       <Button
         variant="outline"
         type="button"
@@ -83,10 +84,6 @@ export function LoadBackup({
       >
         Load JSON
       </Button>
-      <p className="mt-2 text-xs text-muted-foreground">
-        Restore a new {blueprint ? "blueprint" : "character"} from a trusted
-        backup. This includes scripts and external image URLs.
-      </p>
       {error && (
         <p role="alert" className="text-destructive">
           {error}
