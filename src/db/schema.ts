@@ -1,23 +1,23 @@
 import { defineRelations, sql } from "drizzle-orm";
 import {
-  check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex,
-  type AnySQLiteColumn,
-} from "drizzle-orm/sqlite-core";
+  check, index, integer, primaryKey, doublePrecision, boolean, timestamp, bigint, pgTable, text, uniqueIndex,
+  type AnyPgColumn,
+} from "drizzle-orm/pg-core";
 
-const id = () => integer("id").primaryKey({ autoIncrement: true });
-const flag = (name: string) => integer(name, { mode: "boolean" }).notNull().default(false);
+const id = () => integer("id").primaryKey().generatedByDefaultAsIdentity();
+const flag = (name: string) => boolean(name).notNull().default(false);
 const required = (name: string) => text(name).notNull();
 const blank = (name: string) => required(name).default("");
 const cascade = { onDelete: "cascade" } as const;
 const timestamps = () => ({
-  createdAt: integer("created_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull().default(sql`(unixepoch())`)
+  createdAt: timestamp("created_at", { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, precision: 3 }).notNull().defaultNow()
     .$onUpdate(() => new Date()),
 });
-const nonblank = (name: string, column: AnySQLiteColumn) =>
+const nonblank = (name: string, column: AnyPgColumn) =>
   check(name, sql`length(trim(${column})) > 0`);
 
-export const users = sqliteTable("users", {
+export const users = pgTable("users", {
   id: id(),
   username: required("username"),
   email: required("email"),
@@ -25,53 +25,53 @@ export const users = sqliteTable("users", {
   image: text("image"),
   ...timestamps(),
 }, t => [
-  uniqueIndex("users_username").on(sql`${t.username} COLLATE NOCASE`),
-  uniqueIndex("users_email").on(sql`${t.email} COLLATE NOCASE`),
+  uniqueIndex("users_username").on(sql`lower(${t.username} collate "pg_c_utf8")`),
+  uniqueIndex("users_email").on(sql`lower(${t.email} collate "pg_c_utf8")`),
   nonblank("username_required", t.username),
   nonblank("email_required", t.email),
 ]);
 
 const userId = () => integer("user_id").notNull().references(() => users.id, cascade);
 
-export const emailChallenges = sqliteTable("email_challenges", {
+export const emailChallenges = pgTable("email_challenges", {
   id: id(),
   token: required("token_hash").unique(),
   proof: required("code_mac"),
   emailKey: text("email_key"),
   userId: integer("user_id").references(() => users.id, cascade),
   attempts: integer("attempts").notNull().default(0),
-  expires: integer("expires_at").notNull(),
+  expires: bigint("expires_at", { mode: "number" }).notNull(),
 }, t => [index("email_expiry").on(t.expires), uniqueIndex("code_email").on(t.emailKey), uniqueIndex("code_user").on(t.userId)]);
 
-export const passwordResets = sqliteTable("password_resets", {
+export const passwordResets = pgTable("password_resets", {
   id: id(),
   userId: userId(),
   token: required("token_hash").unique(),
   binding: required("credential_binding"),
-  expires: integer("expires_at").notNull(),
+  expires: bigint("expires_at", { mode: "number" }).notNull(),
 }, t => [index("reset_expiry").on(t.expires), uniqueIndex("one_reset").on(t.userId)]);
 
-export const emailFactors = sqliteTable("email_factors", {
+export const emailFactors = pgTable("email_factors", {
   userId: userId().primaryKey(),
 });
-export const authBuckets = sqliteTable("auth_buckets", {
+export const authBuckets = pgTable("auth_buckets", {
   key: text("key").primaryKey(),
-  started: integer("started").notNull(),
-  hits: real("hits").notNull(),
+  started: bigint("started", { mode: "number" }).notNull(),
+  hits: doublePrecision("hits").notNull(),
   strikes: integer("strikes").notNull(),
-  until: integer("blocked_until").notNull(),
-  touched: integer("touched").notNull(),
+  until: bigint("blocked_until", { mode: "number" }).notNull(),
+  touched: bigint("touched", { mode: "number" }).notNull(),
 }, t => [index("bucket_age").on(t.touched)]);
-export const authAudit = sqliteTable("auth_audit", {
+export const authAudit = pgTable("auth_audit", {
   id: id(),
-  time: integer("time").notNull(),
+  time: bigint("time", { mode: "number" }).notNull(),
   subject: required("subject"),
   network: required("network"),
   action: required("action"),
   outcome: required("outcome"),
 }, t => [index("audit_age").on(t.time), index("audit_network").on(t.network, t.time)]);
 
-export const accounts = sqliteTable("accounts", {
+export const accounts = pgTable("accounts", {
   id: id(),
   userId: userId(),
   accountId: required("account_id"),
@@ -80,8 +80,8 @@ export const accounts = sqliteTable("accounts", {
   accessToken: text("access_token"),
   refreshToken: text("refresh_token"),
   idToken: text("id_token"),
-  accessTokenExpiresAt: integer("access_token_expires_at", { mode: "timestamp" }),
-  refreshTokenExpiresAt: integer("refresh_token_expires_at", { mode: "timestamp" }),
+  accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true, precision: 3 }),
+  refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true, precision: 3 }),
   scope: text("scope"),
   ...timestamps(),
 }, t => [
@@ -89,21 +89,21 @@ export const accounts = sqliteTable("accounts", {
   uniqueIndex("accounts_provider").on(t.providerId, t.accountId),
 ]);
 
-export const sessions = sqliteTable("sessions", {
+export const sessions = pgTable("sessions", {
   id: id(),
   userId: userId(),
   token: required("token").unique(),
-  expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true, precision: 3 }).notNull(),
   ipAddress: text("ip_address"),
   userAgent: text("user_agent"),
   ...timestamps(),
 }, t => [index("sessions_user").on(t.userId)]);
 
-export const verifications = sqliteTable("verifications", {
+export const verifications = pgTable("verifications", {
   id: id(),
   identifier: required("identifier"),
   value: required("value"),
-  expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true, precision: 3 }).notNull(),
   ...timestamps(),
 }, t => [index("verifications_identifier").on(t.identifier)]);
 
@@ -114,42 +114,42 @@ const owned = () => ({
   image: blank("image"),
 });
 
-export const sheets = sqliteTable("sheets", {
+export const sheets = pgTable("sheets", {
   ...owned(),
-  revision: integer("revision").notNull().default(0),
+  revision: bigint("revision", { mode: "number" }).notNull().default(0),
   system: text("system"),
   isBlueprint: flag("is_blueprint"),
   ...timestamps(),
 }, t => [
   index("sheets_owner").on(t.ownerId),
-  check("valid_sheet", sql`length(trim(name)) > 0 AND is_blueprint = (system IS NULL) AND length(trim(system)) > 0`),
+  check("valid_sheet", sql`length(trim(name)) > 0 AND ((is_blueprint AND system IS NULL) OR (NOT is_blueprint AND system IS NOT NULL AND length(trim(system)) > 0))`),
 ]);
 
-export const categories = sqliteTable("categories", {
+export const categories = pgTable("categories", {
   id: id(),
   sheetId: integer("sheet_id").notNull().references(() => sheets.id, cascade),
   name: required("name"),
   icon: blank("icon"),
-  sortOrder: integer("sort_order").notNull().default(0),
+  sortOrder: bigint("sort_order", { mode: "number" }).notNull().default(0),
 }, t => [
   index("categories_sheet").on(t.sheetId, t.sortOrder),
   nonblank("category_name", t.name),
 ]);
 
-export const sections = sqliteTable("sections", {
+export const sections = pgTable("sections", {
   id: id(),
   categoryId: integer("category_id").notNull().references(() => categories.id, cascade),
   name: required("name"),
   colour: required("colour"),
   icon: blank("icon"),
-  sortOrder: integer("sort_order").notNull().default(0),
+  sortOrder: bigint("sort_order", { mode: "number" }).notNull().default(0),
 }, t => [
   index("sections_category").on(t.categoryId, t.sortOrder),
   nonblank("section_name", t.name),
 ]);
 
 const element = () => ({
-  sortOrder: integer("sort_order").notNull().default(0),
+  sortOrder: bigint("sort_order", { mode: "number" }).notNull().default(0),
   id: id(),
   sectionId: integer("section_id").notNull().references(() => sections.id, cascade),
   name: required("name"),
@@ -167,30 +167,30 @@ const attribute = () => ({
 });
 
 function attributeChecks(prefix: string, t: {
-  name: AnySQLiteColumn; identifier: AnySQLiteColumn; bar: AnySQLiteColumn;
-  hasMaximum: AnySQLiteColumn; sectionId: AnySQLiteColumn;
+  name: AnyPgColumn; identifier: AnyPgColumn; bar: AnyPgColumn;
+  hasMaximum: AnyPgColumn; sectionId: AnyPgColumn;
 }) {
   return [
     index(prefix + "_section").on(t.sectionId, t.name),
     nonblank(prefix + "_name", t.name),
-    check(prefix + "_identifier", sql`${t.identifier} GLOB '[a-z_]*' AND ${t.identifier} NOT GLOB '*[^a-z0-9_]*'`),
-    check(prefix + "_bar", sql`${t.bar} IN (0,1) AND ${t.hasMaximum} IN (0,1) AND ${t.bar} <= ${t.hasMaximum}`),
+    check(prefix + "_identifier", sql`${t.identifier} COLLATE "C" ~ '^[a-z_][a-z0-9_]*$'`),
+    check(prefix + "_bar", sql`NOT ${t.bar} OR ${t.hasMaximum}`),
   ];
 }
 
-export const statistics = sqliteTable("statistics", {
+export const statistics = pgTable("statistics", {
   ...attribute(),
-  value: real("value").notNull().default(0),
-}, t => attributeChecks("statistics", t));
+  value: doublePrecision("value").notNull().default(0),
+}, t => [...attributeChecks("statistics", t), check("finite_value", sql`value > '-Infinity' AND value < 'Infinity'`)]);
 
-export const variables = sqliteTable("variables", {
+export const variables = pgTable("variables", {
   ...attribute(),
   hidden: flag("hidden"),
 }, t => attributeChecks("variables", t));
 
 const states = ["ALWAYS ENABLED", "ALWAYS DISABLED", "ENABLED", "DISABLED"] as const;
 
-export const events = sqliteTable("events", {
+export const events = pgTable("events", {
   ...element(),
   subtitle: blank("subtitle"),
   description: blank("description"),
@@ -202,7 +202,7 @@ export const events = sqliteTable("events", {
   nonblank("event_name", t.name),
 ]);
 
-export const features = sqliteTable("features", {
+export const features = pgTable("features", {
   ...element(),
   subtitle: blank("subtitle"),
   description: blank("description"),
@@ -210,14 +210,14 @@ export const features = sqliteTable("features", {
   hideDescription: flag("hide_description"),
   hidden: flag("hidden"),
   activationState: text("activation_state", { enum: states }).notNull().default(states[0]),
-  executionOrder: integer("execution_order").notNull().default(0),
+  executionOrder: bigint("execution_order", { mode: "number" }).notNull().default(0),
 }, t => [
   index("features_section").on(t.sectionId, t.name),
   nonblank("feature_name", t.name),
   check("feature_state", sql`${t.activationState} IN ('ALWAYS ENABLED','ALWAYS DISABLED','ENABLED','DISABLED')`),
 ]);
 
-export const sheetAccess = sqliteTable("sheet_access", {
+export const sheetAccess = pgTable("sheet_access", {
   userId: integer("user_id").notNull().references(() => users.id, cascade),
   sheetId: integer("sheet_id").notNull().references(() => sheets.id, cascade),
   writeAccess: flag("write_access"),
@@ -226,7 +226,7 @@ export const sheetAccess = sqliteTable("sheet_access", {
   index("access_sheet").on(t.sheetId),
 ]);
 
-export const parties = sqliteTable("parties", {
+export const parties = pgTable("parties", {
   ...owned(),
   colour: required("colour"),
 }, t => [
@@ -234,7 +234,7 @@ export const parties = sqliteTable("parties", {
   nonblank("party_name", t.name),
 ]);
 
-export const characterPartyLinks = sqliteTable("character_party_links", {
+export const characterPartyLinks = pgTable("character_party_links", {
   characterId: integer("character_id").notNull().references(() => sheets.id, cascade),
   partyId: integer("party_id").notNull().references(() => parties.id, cascade),
 }, t => [
@@ -306,3 +306,32 @@ export const relations = defineRelations({
     party: r.one.parties({ from: r.characterPartyLinks.partyId, to: r.parties.id, optional: false }),
   },
 }));
+
+// Derived data and rate budgets are excluded from logical content charges.
+const amount = (name: string) => bigint(name, { mode: "number" }).notNull();
+export const identifiers = pgTable("sheet_identifiers", {
+  sheetId: integer("sheet_id").notNull().references(() => sheets.id, cascade),
+  identifier: required("identifier"),
+  kind: required("kind"),
+  ref: integer("ref").notNull(),
+}, t => [primaryKey({ columns: [t.sheetId, t.identifier] }),
+  uniqueIndex("identifier_source").on(t.kind, t.ref)]);
+
+export const storageItems = pgTable("storage_items", {
+  kind: required("kind"), ref: required("ref"), sheet: integer("sheet"),
+  owner: integer("owner").notNull(), bytes: amount("bytes"),
+}, t => [primaryKey({ columns: [t.kind, t.ref] }), index("items_sheet").on(t.sheet)]);
+export const storageChanges = pgTable("storage_changes", {
+  xid: required("xid"), owner: integer("owner").notNull(), delta: amount("delta"),
+}, t => [primaryKey({ columns: [t.xid, t.owner] })]);
+export const storageTotals = pgTable("storage_totals", {
+  owner: integer("owner").primaryKey(), bytes: amount("bytes"),
+});
+const budget = () => ({
+  owner: integer("owner").primaryKey().references(() => users.id, cascade),
+  debt: doublePrecision("debt").notNull(), tokens: doublePrecision("tokens").notNull(),
+  touched: amount("touched"),
+});
+export const storageBudget = pgTable("storage_budget", budget());
+export const storageExports = pgTable("storage_exports", budget());
+export const infrastructure = pgTable("binder_infrastructure", { version: required("version").primaryKey() });

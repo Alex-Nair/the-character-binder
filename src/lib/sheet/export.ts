@@ -1,5 +1,6 @@
+import { lockSheets } from "@/db/auth-storage";
 import { authWrite, type DB } from "@/db/auth-storage";
-import { installStorage, sheetBytes, loadBudget, saveBudget } from "@/db/storage";
+import { sheetBytes, lockBudget, saveBudget } from "@/db/storage";
 import { spend } from "@/lib/storage";
 import { exportPolicy } from "@/lib/server-policy";
 import { snapshot } from "./data";
@@ -27,13 +28,13 @@ export function fitsRestore(chunks: Iterable<string>, logical: number, limit = b
 }
 
 export async function exportSheet(db: DB, actor: number, id: number, blueprint: boolean, archive = false) {
-  await installStorage(db.$client);
   const source = await authWrite(db, async tx => {
+    await lockSheets(tx,id);
     if (!await checkRevision(tx, id, actor, blueprint))
       throw new Validation("Sheet unavailable.");
     const bytes = await sheetBytes(tx, id);
     if (!archive && bytes > backupLimit) throw new ArchiveOnly();
-    const previous = await loadBudget(tx, actor, true);
+    const previous = await lockBudget(tx, actor, true);
     const now = Date.now();
     const next = spend(previous, bytes, now, exportPolicy, true);
     const sheet = await snapshot(tx, id, actor, blueprint);

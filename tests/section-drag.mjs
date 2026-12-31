@@ -1,27 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
-import { relations } from "../src/db/schema.ts";
+import { database } from "./fixtures/database.mjs";
 import { seed } from "./fixtures/sheets.mjs";
 import { readSheet } from "../src/lib/sheet/data.ts";
 import { original } from "../src/lib/sheet/version.ts";
 import { writeSheet } from "../src/lib/sheet/sync.ts";
 
 test("section drops enforce scope and recalculate the sheet", async t => {
-  const client = createClient({url:"file::memory:"});
-  t.after(()=>client.close());
+  const {client,db} = await database(t);
   await seed(client);
-  await client.executeMultiple(`
-    insert into sheets values(3,1,'Other','','Game',0,0,0,0);
-    insert into categories values(3,3,'Other','',0);
-    insert into sections values(3,3,'Other','',0,'White');
-    insert into sections values(4,1,'Equipped','',1,'White');
-    insert into variables values(1,1,'Defence','defence','','White',0,0,'STANDARD',0,0);
-    insert into events values(1,1,'Damage','','White',0,'','','',0,0);
-    update features set hidden=0,function_code='hp = this.section.name == "Equipped" ? 150 : 100';
+  await client.query(`
+    insert into sheets(id,owner_id,name,image,system,is_blueprint) values(3,1,'Other','','Game',false); select setval('sheets_id_seq',(select max(id) from sheets));
+    insert into categories(id,sheet_id,name,icon,sort_order) values(3,3,'Other','',0); select setval('categories_id_seq',(select max(id) from categories));
+    insert into sections(id,category_id,name,icon,sort_order,colour) values(3,3,'Other','',0,'White'); select setval('sections_id_seq',(select max(id) from sections));
+    insert into sections(id,category_id,name,icon,sort_order,colour) values(4,1,'Equipped','',1,'White'); select setval('sections_id_seq',(select max(id) from sections));
+    insert into variables(id,section_id,name,identifier,icon,colour,sort_order,has_maximum,type,bar,hidden) values(1,1,'Defence','defence','','White',0,false,'STANDARD',false,false); select setval('variables_id_seq',(select max(id) from variables));
+    insert into events(id,section_id,name,icon,colour,sort_order,subtitle,description,function_code,hide_description,hidden) values(1,1,'Damage','','White',0,'','','',false,false); select setval('events_id_seq',(select max(id) from events));
+    update features set hidden=false,function_code='hp = this.section.name == "Equipped" ? 150 : 100';
   `);
-  const db=drizzle({client,relations});
   async function move(kind,target,user=3,bp=false) {
     const data=await db.transaction(tx=>readSheet(tx,1,user,bp));
     const form=new FormData();
@@ -29,7 +25,7 @@ test("section drops enforce scope and recalculate the sheet", async t => {
     form.set("original",original(data,form));
     return writeSheet(db,1,user,form,[],bp);
   }
-  await client.execute("update sheets set system='Game',is_blueprint=0 where id=1");
+  await client.query("update sheets set system='Game',is_blueprint=false where id=1");
   await assert.rejects(move("Feature",4,2),/Write access/);
   for(const target of [1,2,3,999]) await assert.rejects(move("Feature",target),/same category/);
   for(const kind of ["Section","Category"]) await assert.rejects(move(kind,4),/character elements/);
@@ -39,21 +35,19 @@ test("section drops enforce scope and recalculate the sheet", async t => {
     assert.equal(data.Statistic[0].maximum,kind==="Feature"?150:100);
     assert.equal(data.Statistic[0].value,80);
   }
-  assert.equal((await client.execute("select revision from sheets where id=1")).rows[0].revision,4);
+  assert.equal((await client.query("select revision::int from sheets where id=1")).rows[0].revision,4);
 });
 
 test("blueprints move whole sections and individual elements across categories", async t => {
-  const client = createClient({url:"file::memory:"});
-  t.after(()=>client.close());
+  const {client,db} = await database(t);
   await seed(client);
-  await client.executeMultiple(`
-    insert into categories values(3,2,'Other','',0);
-    insert into sections values(3,3,'Foreign','',0,'Blue');
-    insert into variables values(1,1,'Defence','defence','','White',0,0,'STANDARD',0,1);
-    insert into events values(1,1,'Damage','','White',0,'','','',0,1);
+  await client.query(`
+    insert into categories(id,sheet_id,name,icon,sort_order) values(3,2,'Other','',0); select setval('categories_id_seq',(select max(id) from categories));
+    insert into sections(id,category_id,name,icon,sort_order,colour) values(3,3,'Foreign','',0,'Blue'); select setval('sections_id_seq',(select max(id) from sections));
+    insert into variables(id,section_id,name,identifier,icon,colour,sort_order,has_maximum,type,bar,hidden) values(1,1,'Defence','defence','','White',0,false,'STANDARD',false,true); select setval('variables_id_seq',(select max(id) from variables));
+    insert into events(id,section_id,name,icon,colour,sort_order,subtitle,description,function_code,hide_description,hidden) values(1,1,'Damage','','White',0,'','','',false,true); select setval('events_id_seq',(select max(id) from events));
     update features set function_code='hp = this.category.name == "Extra" ? 150 : 100';
   `);
-  const db=drizzle({client,relations});
   async function move(kind,target,user=3) {
     const data=await db.transaction(tx=>readSheet(tx,1,user,true));
     const form=new FormData();
@@ -76,7 +70,7 @@ test("blueprints move whole sections and individual elements across categories",
     assert.equal(data.Statistic[0].maximum,kind==="Feature"?150:100);
     await move(kind,1);
   }
-  await client.execute("update sections set name='Destination' where id=2");
+  await client.query("update sections set name='Destination' where id=2");
   const {data}=await move("Section",2,1);
   assert.equal(data.Section.find(s=>s.id===1).categoryId,2);
   assert.equal(data.Feature[0].sectionId,1);

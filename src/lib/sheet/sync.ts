@@ -1,9 +1,10 @@
+import { lockSheets } from "@/db/auth-storage";
 import { and, eq, isNotNull, or, sql } from "drizzle-orm";
 import { sheets, sheetAccess } from "@/db/schema";
 import type { getDb } from "@/db";
 import { readSheet, type Tx } from "./data";
 import { mutate, Validation } from "./mutate";
-import { copyEstimate, installStorage } from "@/db/storage";
+import { copyEstimate } from "@/db/storage";
 import { admit, meteredWrite } from "@/lib/storage";
 import { original } from "./version";
 
@@ -44,14 +45,13 @@ export async function checkRevision(
 
 // The source estimate excludes its replaceable name, system and image.
 export async function admitCopy(db: Database, actor: number, source?: number, own = true) {
-  await installStorage(db.$client);
   await admit(db, actor, own ? actor : null);
   if (source === undefined) return;
   const estimate = await copyEstimate(db, actor, source);
   if (estimate > 1) await admit(db, actor, actor, estimate);
 }
 
-// Metering shares the SQLite writer queue with authentication.
+// Content and activity charges commit together.
 export function sheetTransaction<T>(
   db: Database,
   work: (tx: Tx) => Promise<T>,
@@ -59,7 +59,7 @@ export function sheetTransaction<T>(
   actor?: number,
   minimumCharge = 0,
 ) {
-  return meteredWrite(db, work, bulk, undefined, undefined, actor, undefined, minimumCharge);
+  return meteredWrite(db, work, bulk, undefined, undefined, actor, minimumCharge);
 }
 
 export function writeSheet(
@@ -71,6 +71,7 @@ export function writeSheet(
   blueprint = false,
 ) {
   return sheetTransaction(db, async (tx) => {
+    await lockSheets(tx,id);
     const data = await readSheet(tx, id, user, blueprint);
     if (!data) return null;
     if (data.role === "READER") throw new Validation("Write access required.");

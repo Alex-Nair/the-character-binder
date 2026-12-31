@@ -1,4 +1,6 @@
+import { validId } from "@/db/id";
 import "server-only";
+import { consistentRead } from "@/db/auth-storage";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/db";
@@ -12,17 +14,12 @@ export function sheetActions(blueprint: boolean) {
   async function userId(id: number) {
     const session = await getSession();
     if (!session) redirect("/login");
-    if (!Number.isSafeInteger(id) || id < 1) redirect(path);
+    if (!validId(id)) redirect(path);
     return Number(session.user.id);
   }
   async function load(id: number, user: number) {
     const db = await getDb();
-    const state = await db.transaction(
-      (tx) => snapshot(tx, id, user, blueprint),
-      {
-        behavior: "deferred",
-      },
-    );
+    const state = await consistentRead(db, tx => snapshot(tx, id, user, blueprint));
     if (!state) redirect(path);
     return renderSheet(state);
   }

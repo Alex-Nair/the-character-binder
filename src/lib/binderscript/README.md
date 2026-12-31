@@ -20,7 +20,7 @@ All three lengths above are 2. Text length counts Unicode code points.
 `prices.keys()` and `keys(prices)` return a fresh list of unique string keys
 in insertion order. Updating a key preserves its position.
 
-Run `pnpm test:binderscript` from the project root. Tests use synthetic inputs and an in-memory SQLite database.
+Run `pnpm test:binderscript` from the project root. Tests use synthetic inputs and disposable local PostgreSQL for persistence tests.
 
 ## A first sheet
 

@@ -1,3 +1,5 @@
+import { validId } from "@/db/id";
+import { lockSheets } from "@/db/auth-storage";
 import { eq, sql } from "drizzle-orm";
 import type { getDb } from "@/db";
 import {
@@ -23,13 +25,14 @@ export async function duplicate(
   action: "clone" | "convert",
   form: FormData,
 ) {
-  if (!Number.isSafeInteger(id) || id < 1 || !["clone", "convert"].includes(action))
+  if (!validId(id) || !["clone", "convert"].includes(action))
     throw new Validation("Invalid request.");
   const name = form.get("name"), image = form.get("image"), system = form.get("system");
   if (typeof name !== "string" || !name.trim() || typeof image !== "string")
     throw new Validation("Enter a name.");
   await admitCopy(db, user, id);
   return sheetTransaction(db, async (tx) => {
+    await lockSheets(tx,id);
     const source =
       (await snapshot(tx, id, user, false)) ??
       (await snapshot(tx, id, user, true));
@@ -73,12 +76,13 @@ export async function migrate(db: Database, user: number, request: Migration) {
   if (
     !kinds.includes(kind) ||
     !["move", "copy"].includes(operation) ||
-    ![from, to, id, parent, revision].every(Number.isSafeInteger)
+    !validId(from) || !validId(to) || ![id, parent, revision].every(Number.isSafeInteger)
   )
     throw new Validation("Invalid migration.");
   const moving = operation === "move";
   if (!moving) await admitCopy(db, user, undefined, false);
   return sheetTransaction(db, async (tx) => {
+    await lockSheets(tx,from,to);
     const source = await snapshot(tx, from, user, false);
     const target = from === to ? source : await snapshot(tx, to, user, false);
     if (

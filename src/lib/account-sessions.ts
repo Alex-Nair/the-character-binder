@@ -1,6 +1,6 @@
 import { and, eq, gt, ne } from "drizzle-orm";
 import { sessions } from "@/db/schema";
-import { authWrite, type DB } from "@/db/auth-storage";
+import { authWrite, lockUser, type DB } from "@/db/auth-storage";
 
 export function activeSessions(db: DB, userId: number) {
   return db.select({ id: sessions.id, created: sessions.createdAt, agent: sessions.userAgent })
@@ -9,6 +9,7 @@ export function activeSessions(db: DB, userId: number) {
 
 export function revokeSession(db: DB, userId: number, current: number, target: number) {
   return authWrite(db, async tx => {
+    if (!await lockUser(tx,userId)) return false;
     const [active] = await tx.select({ id: sessions.id }).from(sessions).where(and(
       eq(sessions.id, current), eq(sessions.userId, userId), gt(sessions.expiresAt, new Date())));
     if (!active) return false;

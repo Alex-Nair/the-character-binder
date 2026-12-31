@@ -8,7 +8,7 @@ import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { requestCode, deliveryError } from "@/lib/mail";
 import { confirmCode } from "@/lib/recovery";
-import { createAuth } from "@/lib/auth";
+import { createAuth, publishSession } from "@/lib/auth";
 import { allowAttempt, loginOutcome } from "@/lib/auth-limit";
 import { breachError, newPasswordError } from "@/lib/password";
 import { findUser } from "@/lib/users";
@@ -79,18 +79,19 @@ export async function finishSignup(data: FormData) {
       async (tx) => {
         const auth = await createAuth(tx);
         const signup = await auth.api.signUpEmail({
-          headers: requestHeaders,
+          headers: requestHeaders, returnHeaders: true,
           body: {
             name: input.username,
             email: input.email,
             password: input.password,
           },
         });
-        if (!signup.token) throw new Error("Signup failed");
+        publishSession(tx, signup.headers);
+        if (!signup.response.token) throw new Error("Signup failed");
         await tx
           .update(users)
           .set({ emailVerified: true })
-          .where(eq(users.id, Number(signup.user.id)));
+          .where(eq(users.id, Number(signup.response.user.id)));
       },
     );
     if (!ok) return invalid;

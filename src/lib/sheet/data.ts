@@ -77,31 +77,26 @@ export async function snapshot(
   const cats = await tx
     .select()
     .from(categories)
-    .where(eq(categories.sheetId, id));
+    .where(eq(categories.sheetId, id)).orderBy(categories.id);
   const groups = await tx
     .select()
     .from(sections)
-    .where(
-      inArray(
-        sections.categoryId,
-        cats.map((c) => c.id),
-      ),
-    );
-  const ids = groups.map((g) => g.id);
+    .where(inArray(sections.categoryId, tx.select({id:categories.id}).from(categories).where(eq(categories.sheetId,id)))).orderBy(sections.id);
+  const ids = tx.select({id:sections.id}).from(sections).innerJoin(categories,eq(categories.id,sections.categoryId)).where(eq(categories.sheetId,id));
   const stats = await tx
     .select()
     .from(statistics)
-    .where(inArray(statistics.sectionId, ids));
+    .where(inArray(statistics.sectionId, ids)).orderBy(statistics.id);
   const vars = await tx
     .select()
     .from(variables)
-    .where(inArray(variables.sectionId, ids));
+    .where(inArray(variables.sectionId, ids)).orderBy(variables.id);
   const feats = await tx
     .select()
     .from(features)
-    .where(inArray(features.sectionId, ids));
+    .where(inArray(features.sectionId, ids)).orderBy(features.id);
   const actions = tx.query.events
-    ? await tx.select().from(events).where(inArray(events.sectionId, ids))
+    ? await tx.select().from(events).where(inArray(events.sectionId, ids)).orderBy(events.id)
     : [];
   return { sheet, role, access, cats, groups, stats, vars, feats, actions };
 }

@@ -2,14 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
+import { database } from "./fixtures/database.mjs";
 
 // Supply only the framework request boundary. Real actions, SQL, password
 // hashing, sessions, rate limits and challenge redemption run in this process.
 const require = createRequire(import.meta.url);
-const { relations } = require("../src/db/schema.ts");
-const { installAuthStorage } = require("../src/db/auth-storage.ts");
 let db, session;
 const request = new Headers({ "x-test-network": "192.0.2.21" });
 for (const [module, exports] of [
@@ -39,20 +36,8 @@ async function setup(t) {
   process.env.BETTER_AUTH_URL = "https://example.org";
   process.env.RESEND_API = "mock";
   process.env.AUTH_TRUSTED_IP_HEADER = "x-test-network";
-  const client = createClient({ url: "file::memory:" });
-  t.after(() => client.close());
-  await client.executeMultiple(`
-    CREATE TABLE users(id INTEGER PRIMARY KEY, username, email UNIQUE, email_verified, image, created_at, updated_at);
-    CREATE TABLE accounts(id INTEGER PRIMARY KEY, user_id INTEGER, account_id, provider_id,
-      password_hash, access_token, refresh_token, id_token, access_token_expires_at,
-      refresh_token_expires_at, scope, created_at, updated_at);
-    CREATE TABLE sessions(id INTEGER PRIMARY KEY, user_id INTEGER, token, expires_at,
-      ip_address, user_agent, created_at, updated_at);
-    CREATE TABLE email_challenges(id INTEGER PRIMARY KEY,user_id,token_hash UNIQUE,code_mac,expires_at,attempts DEFAULT 0);
-    CREATE TABLE password_resets(id INTEGER PRIMARY KEY,user_id,token_hash UNIQUE,credential_binding,expires_at);
-  `);
-  await installAuthStorage(client);
-  db = drizzle({ client, relations });
+  const {client, db: connection} = await database(t);
+  db = connection;
   const sent = [];
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (String(url).startsWith("https://api.pwnedpasswords.com/range/"))
@@ -63,7 +48,7 @@ async function setup(t) {
   });
   const { api } = await createAuth(db);
   const signup = await api.signUpEmail({ body: { name: "Owner", email, password }, returnHeaders: true });
-  await client.execute("UPDATE users SET email_verified=1");
+  await client.query("UPDATE users SET email_verified=true");
   request.set("cookie", signup.headers.getSetCookie()[0].split(";")[0]);
   session = await api.getSession({ headers: request });
   assert.ok(session);
@@ -90,7 +75,7 @@ test("password, confirmation code and login code are separate checks", async t =
   assert.deepEqual(await validateLogin(form({ username: email, password: "wrong" })), { username: "Invalid input credentials." });
   assert.equal(sent.length, 2);
   const login = await validateLogin(form({ username: "Owner", password }));
-  const count = async () => (await client.execute("SELECT count(*) n FROM sessions")).rows[0].n;
+  const count = async () => (await client.query("SELECT count(*)::int as n FROM sessions")).rows[0].n;
   assert.equal(await count(), 1);
   const otp = sent[2].text.match(/\d{6}/)[0];
   const data = form({ ...login, password, code: otp });
@@ -146,11 +131,9 @@ test("an over-quota owner can authenticate, request recovery and retain access w
   const {client,sent}=await setup(t);
   const { installStorage,usage,loadBudget }=require("../src/db/storage.ts");
   const { storagePolicy }=require("../src/lib/server-policy.ts");
-  await client.executeMultiple(`
-    create table sheets(id integer primary key,owner_id,name);
-    insert into sheets values(1,1,'Sheet');`);
+  await client.query("insert into sheets(owner_id,name,system) values(1,\'Sheet\',\'Game\')");
   await installStorage(client);
-  await client.execute({sql:"update storage_totals set bytes=? where owner=1",args:[storagePolicy.accountBytes+1]});
+  await client.query("update storage_totals set bytes=$1 where owner=1",[storagePolicy.accountBytes+1]);
   request.delete("cookie");
   await assert.rejects(validateLogin(form({username:email,password})),e=>e.digest?.includes(";/;"));
   assert.deepEqual(await forgot(form({email})),{});
@@ -162,10 +145,7 @@ test("an over-quota owner can authenticate, request recovery and retain access w
 test("restore route checks origin and session, restores a large backup, then surfaces a real copy cooldown",async t=>{
   const {client}=await setup(t);
   const {seed}=await import("./fixtures/sheets.mjs");
-  // Retain the Better Auth profiles and create the sheet tables from the fixture.
-  await client.execute("alter table users rename to account_users");
   await seed(client);
-  await client.executeMultiple("drop table users; alter table account_users rename to users;");
   const {installStorage,saveBudget}=require("../src/db/storage.ts");
   const {POST}=require("../src/app/api/restore/route.ts");
   const {POST:download}=require("../src/app/api/export/route.ts");
@@ -178,7 +158,7 @@ test("restore route checks origin and session, restores a large backup, then sur
     return {json:await response.text()};
   }
   const {copySheet}=require("../src/lib/sheet/transfer-actions.ts");
-  await client.execute({sql:"update features set description=?",args:["W".repeat(17*1048576)]});
+  await client.query("update features set description=$1",["W".repeat(17*1048576)]);
   await installStorage(client);
   const {json}=await downloadBackup(1,true);
   assert.ok(json.length>16*1048576);
@@ -194,12 +174,12 @@ test("restore route checks origin and session, restores a large backup, then sur
   const {storagePolicy}=require("../src/lib/server-policy.ts");
   const {usage,loadBudget}=require("../src/db/storage.ts");
   const before=await usage(db,1);
-  await client.execute({sql:"update storage_totals set bytes=? where owner=1",args:[storagePolicy.accountBytes]});
+  await client.query("update storage_totals set bytes=$1 where owner=1",[storagePolicy.accountBytes]);
   const full=await restore();
   assert.equal(full.status,400);
   assert.match((await full.json()).error,/storage allowance/);
   assert.equal(await loadBudget(db,1),undefined);
-  await client.execute({sql:"update storage_totals set bytes=? where owner=1",args:[before]});
+  await client.query("update storage_totals set bytes=$1 where owner=1",[before]);
   const result=await restore();
   assert.equal(result.status,200);
   const {id}=await result.json();
@@ -211,14 +191,13 @@ test("restore route checks origin and session, restores a large backup, then sur
   const rejected=await copySheet(1,"clone",form({name:"Copy",image:""}));
   t.diagnostic("rejection sample: "+JSON.stringify(rejected));
   assert.deepEqual(rejected,{form:"Please wait 5 seconds before copying or creating more content."});
-  assert.equal((await client.execute("select count(*) n from sheets")).rows[0].n,3);
+  assert.equal((await client.query("select count(*)::int as n from sheets")).rows[0].n,3);
 });
 
 test("restore rejects wrong media types and interrupted streams before insertion",async t=>{
   const {client}=await setup(t);
   const {POST}=require("../src/app/api/restore/route.ts");
   const {installStorage}=require("../src/db/storage.ts");
-  await client.execute("create table sheets(id integer primary key,owner_id,name)");
   await installStorage(client);
   const send=(mime,body)=>POST(new Request("https://example.org/api/restore?type=character",{
     method:"POST",headers:{origin:"https://example.org","content-type":mime},duplex:"half",body
@@ -234,6 +213,6 @@ test("restore rejects wrong media types and interrupted streams before insertion
   }));
   assert.equal(response.status,400);
   assert.match((await response.json()).error,/Unable to read/);
-  assert.equal((await client.execute("select count(*) n from sheets")).rows[0].n,0);
-  assert.equal((await client.execute("select count(*) n from storage_budget")).rows[0].n,0);
+  assert.equal((await client.query("select count(*)::int as n from sheets")).rows[0].n,0);
+  assert.equal((await client.query("select count(*)::int as n from storage_budget")).rows[0].n,0);
 });

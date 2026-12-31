@@ -1,9 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
-import { relations } from "../src/db/schema.ts";
+import { database } from "./fixtures/database.mjs";
 import { snapshot } from "../src/lib/sheet/data.ts";
 import { duplicate, migrate } from "../src/lib/sheet/transfer.ts";
 import {
@@ -14,21 +12,19 @@ import {
 import { seed } from "./fixtures/sheets.mjs";
 
 async function setup(t) {
-  const client = createClient({ url: "file::memory:" });
-  t.after(() => client.close());
+  const {client,db} = await database(t);
   await seed(client);
-  await client.executeMultiple(`
- insert into variables values(1,2,'Armour','armour','Shield','Blue',2,0,'STANDARD',0,1);
- insert into events values(1,2,'Strike','Sword','Red',3,'Hit','Attack','hp-=5',0,1);
- insert into sheet_access values(2,2,0),(2,3,1);
- insert into categories values(3,2,'Other','',0);
- insert into sections values(3,3,'Head','',0,'Blue');
- insert into sections values(4,3,'Feet','',0,'White');
- insert into statistics values(2,3,'Mana','mana','','Red',0,1,'STANDARD',0,18.5);
- insert into sheets values(3,3,'Target','','Game',0,0,0,0);
- insert into categories values(4,3,'Magic','',0);
- insert into sections values(5,4,'Resources','',0,'White');`);
-  const db = drizzle({ client, relations });
+  await client.query(`
+ insert into variables(id,section_id,name,identifier,icon,colour,sort_order,has_maximum,type,bar,hidden) values(1,2,'Armour','armour','Shield','Blue',2,false,'STANDARD',false,true); select setval('variables_id_seq',(select max(id) from variables));
+ insert into events(id,section_id,name,icon,colour,sort_order,subtitle,description,function_code,hide_description,hidden) values(1,2,'Strike','Sword','Red',3,'Hit','Attack','hp-=5',false,true); select setval('events_id_seq',(select max(id) from events));
+ insert into sheet_access(sheet_id,user_id,write_access) values(2,2,false),(2,3,true);
+ insert into categories(id,sheet_id,name,icon,sort_order) values(3,2,'Other','',0); select setval('categories_id_seq',(select max(id) from categories));
+ insert into sections(id,category_id,name,icon,sort_order,colour) values(3,3,'Head','',0,'Blue'); select setval('sections_id_seq',(select max(id) from sections));
+ insert into sections(id,category_id,name,icon,sort_order,colour) values(4,3,'Feet','',0,'White'); select setval('sections_id_seq',(select max(id) from sections));
+ insert into statistics(id,section_id,name,identifier,icon,colour,sort_order,has_maximum,type,bar,value) values(2,3,'Mana','mana','','Red',0,true,'STANDARD',false,18.5); select setval('statistics_id_seq',(select max(id) from statistics));
+ insert into sheets(id,owner_id,name,image,system,is_blueprint) values(3,3,'Target','','Game',false); select setval('sheets_id_seq',(select max(id) from sheets));
+ insert into categories(id,sheet_id,name,icon,sort_order) values(4,3,'Magic','',0); select setval('categories_id_seq',(select max(id) from categories));
+ insert into sections(id,category_id,name,icon,sort_order,colour) values(5,4,'Resources','',0,'White'); select setval('sections_id_seq',(select max(id) from sections));`);
   const read = (id, user = 1, bp = false) =>
     db.transaction((tx) => snapshot(tx, id, user, bp));
   return { db, read, client };
@@ -99,7 +95,7 @@ test("migration checks both grants, parent scope, revisions and copy collisions"
     migrate(db, 3, { ...request, revision: 2 }),
     /Identifier/,
   );
-  await client.execute(
+  await client.query(
     "delete from sheet_access where sheet_id=2 and user_id=3",
   );
   await assert.rejects(migrate(db, 3, { ...request, revision: 2 }));
@@ -184,7 +180,7 @@ test("edited, malformed and mismatched backups fail even with recomputed checksu
     await assert.rejects(async () => restoreBackup(db, 2, bad, true));
   }
   assert.equal(
-    (await client.execute("select count(*) n from sheets")).rows[0].n,
+    (await client.query("select count(*)::int as n from sheets")).rows[0].n,
     3,
   );
 });

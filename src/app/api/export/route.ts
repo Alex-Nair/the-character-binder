@@ -1,3 +1,4 @@
+import { validId } from "@/db/id";
 import { getSession } from "@/lib/account";
 import { getDb } from "@/db";
 import { ArchiveOnly, exportSheet } from "@/lib/sheet/export";
@@ -12,7 +13,7 @@ export async function POST(request: Request) {
   const type = url.searchParams.get("type");
   const archive = url.searchParams.get("archive") === "1";
   const id = Number(url.searchParams.get("id"));
-  if (!Number.isSafeInteger(id) || id < 1 || (type !== "character" && type !== "blueprint"))
+  if (!validId(id) || (type !== "character" && type !== "blueprint"))
     return failure("Invalid sheet.", 400);
   const session = await getSession();
   if (!session) return failure("Sign in again to download a backup.", 401);

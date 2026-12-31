@@ -1,10 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
-import { installAuthStorage } from "../src/db/auth-storage.ts";
-import { relations } from "../src/db/schema.ts";
+import { database } from "./fixtures/database.mjs";
 import {
   newToken,
   issueCode,
@@ -20,20 +17,14 @@ import { verifyPassword } from "../src/lib/password.ts";
 
 process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
 async function setup(t) {
-  const client = createClient({ url: "file::memory:" });
-  t.after(() => client.close());
-  await client.executeMultiple(`
- create table users(id integer primary key,email,email_verified,updated_at);
- create table accounts(id integer primary key,user_id,provider_id,password_hash,updated_at);
- create table sessions(id integer primary key,user_id,expires_at);
- create table email_challenges(id integer primary key,user_id,token_hash unique,code_mac,expires_at,attempts default 0);
- create table password_resets(id integer primary key,user_id,token_hash unique,credential_binding,expires_at);
- insert into users values(1,'old@example.org',1,0);
- insert into accounts values(1,1,'credential','previous',0);
- insert into sessions values(1,1,unixepoch()+3600),(2,1,unixepoch()+3600);
- `);
-  await installAuthStorage(client);
-  return { client, db: drizzle({ client, relations }) };
+
+  const {client,db} = await database(t);
+  await client.query(`
+    insert into users(username,email,email_verified) values('Old','old@example.org',true);
+    insert into accounts(user_id,account_id,provider_id,password_hash) values(1,'1','credential','previous');
+    insert into sessions(user_id,token,expires_at) values(1,'a',now()+interval '1 hour'),(1,'b',now()+interval '1 hour');
+  `);
+  return {client,db};
 }
 const input = {
   username: "Test",
@@ -66,7 +57,7 @@ test("verification codes expire, lock after three failures and bind the submitte
   assert.equal(await confirmCode(db, input, second, next, commit), false);
   const third = newToken(),
     expired = await issueCode(db, input, third);
-  await client.execute("update email_challenges set expires_at=0");
+  await client.query("update email_challenges set expires_at=0");
   assert.equal(await confirmCode(db, input, third, expired, commit), false);
   assert.equal(
     await issueCode(db, { ...input, email: "OLD@example.org" }, newToken()),
@@ -91,7 +82,7 @@ test("email change is session-bound and revokes old reset links", async (t) => {
   assert.equal(await changeEmail(db, change, token, code), true);
   assert.equal(await resetTarget(db, reset), null);
   assert.equal(
-    (await client.execute("select email from users")).rows[0].email,
+    (await client.query("select email from users")).rows[0].email,
     input.email,
   );
 });
@@ -100,7 +91,7 @@ test("password reset validates expiry and revokes all sessions and outstanding l
   const email = "old@example.org";
   assert.equal(await issueReset(db, "unknown@example.org"), undefined);
   const expired = await issueReset(db, email);
-  await client.execute("update password_resets set expires_at=0");
+  await client.query("update password_resets set expires_at=0");
   assert.equal(await resetTarget(db, expired), null);
   const first = await issueReset(db, email),
     other = await issueReset(db, email);
@@ -111,8 +102,8 @@ test("password reset validates expiry and revokes all sessions and outstanding l
   assert.equal(await redeem(db, other, input.password), true);
   assert.equal(await resetTarget(db, first), null);
   assert.equal(await resetTarget(db, other), null);
-  assert.equal((await client.execute("select * from sessions")).rows.length, 0);
-  const hash = (await client.execute("select password_hash from accounts"))
+  assert.equal((await client.query("select * from sessions")).rows.length, 0);
+  const hash = (await client.query("select password_hash from accounts"))
     .rows[0].password_hash;
   assert.equal(await verifyPassword({ password: input.password, hash }), true);
 });
@@ -143,10 +134,10 @@ test("simultaneous signup redemptions commit exactly one account", async t => {
   const { db, client } = await setup(t);
   const token = newToken(), code = await issueCode(db, input, token);
   const submit = () => confirmCode(db, input, token, code, async tx => {
-    await tx.run(sql`INSERT INTO users(email,email_verified) VALUES (${input.email},1)`);
+    await tx.execute(sql`INSERT INTO users(username,email,email_verified) VALUES ('New',${input.email},true)`);
   });
   assert.deepEqual((await Promise.all([submit(), submit()])).sort(), [false, true]);
-  assert.equal((await client.execute("select count(*) as n from users where id>1")).rows[0].n, 1);
+  assert.equal((await client.query("select count(*)::int as n from users where id>1")).rows[0].n, 1);
 });
 
 test("competing password submissions apply only the winning password", async t => {
@@ -155,7 +146,7 @@ test("competing password submissions apply only the winning password", async t =
   const passwords = ["first long test phrase", "second long test phrase"];
   const results = await Promise.all(passwords.map(p => redeem(db, token, p)));
   assert.equal(results.filter(Boolean).length, 1);
-  const hash = (await client.execute("select password_hash from accounts")).rows[0].password_hash;
+  const hash = (await client.query("select password_hash from accounts")).rows[0].password_hash;
   for (const [i, password] of passwords.entries())
     assert.equal(await verifyPassword({ password, hash }), results[i]);
 });
@@ -170,7 +161,7 @@ test("expiry is exclusive for reset and code even at the exact millisecond", asy
   t.mock.timers.tick(1);
   assert.equal(await redeem(db, reset, input.password), false);
   assert.equal(await confirmCode(db, input, token, code, assert.fail), false);
-  assert.equal((await client.execute("select password_hash from accounts")).rows[0].password_hash, "previous");
+  assert.equal((await client.query("select password_hash from accounts")).rows[0].password_hash, "previous");
 });
 
 test("competing reset and email change cannot both succeed", async t => {
@@ -220,10 +211,9 @@ test("reset links keep tokens outside HTTP paths and reject insecure origins", (
 
 test("two accounts requesting the same address cannot both claim it", async t => {
   const { db, client } = await setup(t);
-  await client.executeMultiple(`
-    INSERT INTO users VALUES(2,'other@example.org',1,0);
-    INSERT INTO sessions VALUES(3,2,unixepoch()+3600);
-    CREATE UNIQUE INDEX email_unique ON users(email COLLATE NOCASE);
+  await client.query(`
+    INSERT INTO users(username,email,email_verified) VALUES('Other','other@example.org',true);
+    INSERT INTO sessions(user_id,token,expires_at) VALUES(2,'c',now()+interval '1 hour');
   `);
   const first = { userId: 1, sessionId: "1", oldEmail: "old@example.org", email: input.email };
   const second = { userId: 2, sessionId: "3", oldEmail: "other@example.org", email: input.email };
@@ -231,7 +221,7 @@ test("two accounts requesting the same address cannot both claim it", async t =>
   const codeA = await issueCode(db, first, a), codeB = await issueCode(db, second, b);
   const results = await Promise.all([changeEmail(db, first, a, codeA), changeEmail(db, second, b, codeB)]);
   assert.deepEqual(results, [false, true]);
-  const owners = await client.execute({ sql: "SELECT id FROM users WHERE email=?", args: [input.email] });
+  const owners = await client.query("SELECT id FROM users WHERE email=$1",[input.email]);
   assert.deepEqual(owners.rows.map(r => r.id), [2]);
 });
 
@@ -245,8 +235,8 @@ for (const action of ["reset","email"]) test(action+" has one winner across two 
   const {read,race}=await raceFixture(t,client);
   const results=await race({action,token,code,input:action==="reset"?input:change});
   assert.deepEqual(results.sort(),[false,true]);
-  if(action==="email") assert.equal(read("select email from users").email,input.email);
-  else assert.equal(read("select count(*) n from sessions").n,0);
+  if(action==="email") assert.equal((await read("select email from users")).email,input.email);
+  else assert.equal((await read("select count(*)::int as n from sessions")).n,0);
 });
 
 import { discardChallenge } from "../src/lib/recovery.ts";

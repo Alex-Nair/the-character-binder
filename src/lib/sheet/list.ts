@@ -1,8 +1,8 @@
 import { and, eq, isNotNull, or } from "drizzle-orm";
-import type { getDb } from "@/db";
+import type { DB, Tx } from "@/db/auth-storage";
 import { sheetAccess, sheets, users } from "@/db/schema";
 
-export async function listSheets(db: Awaited<ReturnType<typeof getDb>>, userId: number, kind: "character" | "blueprint") {
+export async function listSheets(db: DB | Tx, userId: number, kind: "character" | "blueprint") {
   const rows = await db.select({
     id: sheets.id,
     name: sheets.name,

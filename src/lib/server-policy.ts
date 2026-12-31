@@ -11,11 +11,8 @@ export const storagePolicy = {
   burst: 10, // Whole sheets and copied subtrees per full token bucket.
   refillMs: 10 * second, // Time to refill the entire action bucket.
   pressuredBurst: 2, // Same interval when over the soft threshold.
-  // No physical disk size assumed. Keep a reserve relative to the SQLite volume.
-  minimumFreeFraction: 0.05,
   aggregateBytes: null as number | null, // Optional logical ceiling across all owners.
   streamChars: 16384, // Bound serialization chunks, including individual long descriptions.
-  busyMs: 5000, // SQLite lock wait across processes.
 } as const;
 
 // Exports have their own ledger. A single oversized export can start from empty.

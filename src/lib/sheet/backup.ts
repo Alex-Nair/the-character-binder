@@ -6,7 +6,6 @@ import { restoreStream } from "./restore-stream";
 import type { Source, Content } from "./create-character";
 import type { getDb } from "@/db";
 import { Validation } from "./mutate";
-import { installStorage } from "@/db/storage";
 import { admit } from "../storage";
 import { backupLimit, sizeError } from "./backup-limit";
 
@@ -103,7 +102,6 @@ export async function restoreBackup(
   json: string | Request,
   blueprint: boolean,
 ) {
-  await installStorage(db.$client);
   if (typeof json !== "string") return restoreStream(db,ownerId,json,blueprint);
   const wireBytes = Buffer.byteLength(json);
   checkSize(wireBytes);

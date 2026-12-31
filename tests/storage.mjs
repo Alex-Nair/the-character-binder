@@ -1,10 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
+import { database } from "./fixtures/database.mjs";
 import { sql } from "drizzle-orm";
-import { relations } from "../src/db/schema.ts";
-import { usage, installStorage, sheetBytes, loadBudget } from "../src/db/storage.ts";
+import { usage, sheetBytes, loadBudget } from "../src/db/storage.ts";
 import { meteredWrite } from "../src/lib/storage.ts";
 import { storagePolicy as policy } from "../src/lib/server-policy.ts";
 import { charge } from "../src/lib/storage-policy.ts";
@@ -15,31 +13,28 @@ import { seed } from "./fixtures/sheets.mjs";
 import { barbarian,fields } from "./fixtures/barbarian.mjs";
 import { raceFixture } from "./fixtures/race.mjs";
 
-async function setup(t,url="file::memory:"){
-  const client=createClient({url});
-  t.after(()=>client.close());
+async function setup(t){
+  const {db, client}=await database(t);
   await seed(client);
-  await client.executeMultiple("insert into users values(1,'player'); create table sessions(id integer primary key,user_id,token)");
-  await installStorage(client);
-  return drizzle({client,relations});
+  return db;
 }
 test("backfilled owner totals charge UTF-8 edits but exclude sessions and profiles",async t=>{
   const db=await setup(t);
   const start=await usage(db,1);
   assert.equal(start,await sheetBytes(db,1)+await sheetBytes(db,2)+2*48);
-  await db.run(sql`insert into sessions values(1,1,'token')`);
+  await db.execute(sql`insert into sessions(user_id,token,expires_at) values(1,'token',now())`);
   assert.equal(await usage(db,1),start);
-  await db.run(sql`delete from sessions`);
-  await meteredWrite(db,tx=>tx.run(sql`update features set description='世界'`));
+  await db.execute(sql`delete from sessions`);
+  await meteredWrite(db,tx=>tx.execute(sql`update features set description='世界'`));
   assert.equal(await usage(db,1),start+6);
   assert.equal(await usage(db,0),start+6);
   assert.equal(await usage(db,3),0);
 });
 test("a cross-owner category move checks destination capacity and rolls back both balances",async t=>{
   const db=await setup(t);
-  await meteredWrite(db,tx=>tx.run(sql`update sheets set owner_id=2 where id=2`));
+  await meteredWrite(db,tx=>tx.execute(sql`update sheets set owner_id=2 where id=2`));
   const a=await usage(db,1), b=await usage(db,2);
-  const move=tx=>tx.run(sql`update categories set sheet_id=2 where id=1`);
+  const move=tx=>tx.execute(sql`update categories set sheet_id=2 where id=1`);
   await assert.rejects(meteredWrite(db,move,false,{...policy,accountBytes:b}),/storage allowance/);
   assert.equal(await usage(db,1),a);
   assert.equal(await usage(db,2),b);
@@ -52,15 +47,15 @@ test("exact quota permits equal-size HP edits, backup and removal while rejectin
   const db=await setup(t);
   const accountBytes=await usage(db,1);
   const limits={...policy,accountBytes};
-  await meteredWrite(db,tx=>tx.run(sql`update statistics set value=1`),false,limits);
-  const grow=tx=>tx.run(sql`update sheets set name=name||'x' where id=2`);
+  await meteredWrite(db,tx=>tx.execute(sql`update statistics set value=1`),false,limits);
+  const grow=tx=>tx.execute(sql`update sheets set name=name||'x' where id=2`);
   await assert.rejects(meteredWrite(db,grow,false,limits),/storage allowance/);
   await assert.rejects(meteredWrite(db,grow,false,{...policy,aggregateBytes:accountBytes}),/Unable to save this change right now/);
   const source=await db.transaction(tx=>snapshot(tx,2,1,false));
   assert.equal(source.sheet.name,"Character");
   assert.ok(decodeBackup(encodeBackup(source),false));
   const released=await sheetBytes(db,2);
-  await meteredWrite(db,tx=>tx.run(sql`delete from sheets where id=2`),false,{...limits,accountBytes:1});
+  await meteredWrite(db,tx=>tx.execute(sql`delete from sheets where id=2`),false,{...limits,accountBytes:1});
   assert.equal(await usage(db,1),accountBytes-released);
 });
 test("30 populated NPCs in three bursts, rejected copies leave no partial rows or charges",async t=>{
@@ -78,8 +73,8 @@ test("30 populated NPCs in three bursts, rejected copies leave no partial rows o
     }
     await assert.rejects(add(),/Please wait 1 second before copying/);
     assert.equal(await usage(db,1),start+(batch+1)*10*size);
-    assert.equal((await db.all(sql`select count(*) n from sheets`))[0].n,2+(batch+1)*10);
-    await meteredWrite(db,tx=>tx.run(sql`update statistics set value=value-1 where id=1`));
+    assert.equal((await db.execute(sql`select count(*)::int as n from sheets`)).rows[0].n,2+(batch+1)*10);
+    await meteredWrite(db,tx=>tx.execute(sql`update statistics set value=value-1 where id=1`));
   }
   assert.equal((await db.transaction(tx=>loadBudget(tx,1))).tokens,0);
 });
@@ -96,10 +91,10 @@ test("byte pressure permits one overshoot, slows small copies and drains without
 test("two independent writers cannot both spend the last sheet allowance",{timeout:60000},async t=>{
   const db=await setup(t);
   const {race,read}=await raceFixture(t,db.$client);
-  const accountBytes=await usage(db,1)+24+8*8+4+3;
+  const accountBytes=await usage(db,1)+24+8*6+4+3+4+4+4;
   assert.deepEqual((await race({action:"create",accountBytes})).sort(),[false,true]);
-  assert.equal(read("select bytes from storage_totals where owner=1").bytes,accountBytes);
-  assert.equal(read("select count(*) n from sheets where name='NPC'").n,1);
+  assert.equal(Number((await read("select bytes from storage_totals where owner=1")).bytes),accountBytes);
+  assert.equal(Number((await read("select count(*)::int as n from sheets where name='NPC'")).n),1);
 });
 
 import { duplicate } from "../src/lib/sheet/transfer.ts";
@@ -127,28 +122,20 @@ test("a change in ownership moves both sheet contents and the two grants",async 
   const db=await setup(t);
   const before=await usage(db,1);
   const cost=await sheetBytes(db,1)+2*(24+3*8);
-  await meteredWrite(db,tx=>tx.run(sql`update sheets set owner_id=4 where id=1`));
+  await meteredWrite(db,tx=>tx.execute(sql`update sheets set owner_id=4 where id=1`));
   assert.equal(await usage(db,1),before-cost);
   assert.equal(await usage(db,4),cost);
   assert.equal(await usage(db,0),before);
 });
 
 test("cascaded party links release their charge on sheet deletion",async t=>{
-  const client=createClient({url:"file::memory:"});
-  t.after(()=>client.close());
-  await seed(client);
-  await client.executeMultiple(`
-    create table parties(id integer primary key,owner_id,name);
-    create table character_party_links(character_id references sheets(id) on delete cascade,party_id);
-    insert into parties values(1,7,'Group');
-    insert into character_party_links values(2,1);`);
-  await installStorage(client);
-  const db=drizzle({client,relations});
+  const db=await setup(t);
+  await db.$client.query("insert into sheet_access(sheet_id,user_id) values(2,7),(2,8); insert into parties(owner_id,name,colour) values(7,'Group','White'); insert into character_party_links values(2,1)");
   const cost=await usage(db,7);
-  await meteredWrite(db,tx=>tx.run(sql`update parties set owner_id=8 where id=1`));
+  await meteredWrite(db,tx=>tx.execute(sql`update parties set owner_id=8 where id=1`));
   assert.equal(await usage(db,7),0);
   assert.equal(await usage(db,8),cost);
-  await meteredWrite(db,tx=>tx.run(sql`delete from sheets where id=2`));
+  await meteredWrite(db,tx=>tx.execute(sql`delete from sheets where id=2`));
   assert.equal(await usage(db,8),cost-40);
 });
 
@@ -163,7 +150,6 @@ async function readUpload(request){
 }
 import { writeSheet,checkRevision } from "../src/lib/sheet/sync.ts";
 import { maintain } from "../scripts/maintenance.mjs";
-import { installAuthStorage } from "../src/db/auth-storage.ts";
 
 for (const initial of [0,5e6,20e6,50e6]) test("debt drains from "+initial+" bytes at the configured rate",()=>{
   const start={debt:initial,tokens:0,touched:1000};
@@ -201,8 +187,8 @@ test("a full bucket rejects before querying sheet content and failed retries do 
 test("export above 960 KiB works at quota and the download budget is separate per actor",async t=>{
   const db=await setup(t);
   const details="X".repeat(1024*1024);
-  await meteredWrite(db,tx=>tx.run(sql`update features set description=${details}`));
-  await db.run(sql`update storage_totals set bytes=${policy.accountBytes} where owner=1`);
+  await meteredWrite(db,tx=>tx.execute(sql`update features set description=${details}`));
+  await db.execute(sql`update storage_totals set bytes=${policy.accountBytes} where owner=1`);
   const before=await usage(db,1);
   const saved=await loadBudget(db,1);
   const now=Date.now();
@@ -235,19 +221,11 @@ test("restore counts streamed bytes independently of declared length and rejects
   assert.equal((await readUpload(request("a".repeat(backupLimit)))).length,backupLimit);
 });
 
-test("low space is silent, hard threshold rolls back, deletion bypasses both",async t=>{
+test("logical ceiling blocks growth but permits deletion",async t=>{
   const db=await setup(t);
-  const start=await usage(db,1);
-  const log=t.mock.method(console,"warn",()=>{});
-  const grow=freeFraction=>meteredWrite(db,tx=>tx.run(sql`update sheets set name=name||'a' where id=1`),
-    false,policy,Date.now,1,async()=>({freeFraction,databaseBytes:500}));
-  await grow(0.12);
-  for(const free of [policy.minimumFreeFraction,0]) await assert.rejects(grow(free),/Unable to save this change right now/);
-  assert.equal(log.mock.callCount(),0);
-  assert.equal(await usage(db,1),start+1);
-  await meteredWrite(db,tx=>tx.run(sql`delete from sheets where id=2`),false,policy,Date.now,1,
-    async()=>assert.fail("deletion consulted the growth limit"));
-  assert.ok(await usage(db,1)<start);
+  const limits={...policy,aggregateBytes:1};
+  await assert.rejects(meteredWrite(db,tx=>tx.execute(sql`update sheets set name=name||\'a\'`),false,limits),/Unable to save/);
+  await meteredWrite(db,tx=>tx.execute(sql`delete from sheets where id=2`),false,limits);
 });
 
 test("collaborator growth charges the writer's budget and the sheet owner's allowance",async t=>{
@@ -264,23 +242,23 @@ test("collaborator growth charges the writer's budget and the sheet owner's allo
   assert.equal(await usage(db,1),before+3);
   assert.equal(await usage(db,3),0);
   // Simulate an existing owner with no remaining space without allocating 500 MB.
-  await db.run(sql`update storage_totals set bytes=${policy.accountBytes} where owner=1`);
+  await db.execute(sql`update storage_totals set bytes=${policy.accountBytes} where owner=1`);
   await assert.rejects(rename("Testing","Testing1"),/storage allowance/);
   assert.equal((await loadBudget(db,3)).debt,3);
-  await db.run(sql`update storage_totals set bytes=bytes+1 where owner=1`);
+  await db.execute(sql`update storage_totals set bytes=bytes+1 where owner=1`);
   assert.equal((await rename("Testing","Walking")).data.sheet.name,"Walking");
   await assert.rejects(rename("Walking","Walking2"),/storage allowance/);
   assert.equal((await rename("Walking","Short")).data.sheet.name,"Short");
   const revision=(await checkRevision(db,1,3,true)).revision;
-  await db.run(sql`update sheet_access set write_access=0 where user_id=3`);
+  await db.execute(sql`update sheet_access set write_access=false where user_id=3`);
   assert.deepEqual(await checkRevision(db,1,3,true),{role:"READER",revision});
   await assert.rejects(rename("Short","Edit"),/Write access/);
-  await db.run(sql`delete from sheet_access where user_id=3`);
+  await db.execute(sql`delete from sheet_access where user_id=3`);
   assert.equal(await checkRevision(db,1,3,true),null);
   assert.equal(await rename("Short","Edit"),null);
 });
 
-test("reconciliation drops obsolete authentication triggers, repairs drift and keeps both budgets",async t=>{
+test("reconciliation excludes authentication, repairs drift and keeps both budgets",async t=>{
   const db=await setup(t);
   const start=await usage(db,1);
   const budget={debt:100,tokens:3,touched:777};
@@ -288,14 +266,13 @@ test("reconciliation drops obsolete authentication triggers, repairs drift and k
     await saveBudget(tx,1,budget);
     await saveBudget(tx,1,budget,true);
   });
-  await db.$client.executeMultiple(`
-    create trigger meter_sessions_insert after insert on sessions begin
-      update storage_totals set bytes=bytes+900; end;
+  await db.$client.query(`
+    delete from storage_items where kind='statistics';
     update storage_totals set bytes=0;
     update features set description='hello';`);
   await reconcileStorage(db.$client);
-  await db.run(sql`insert into sessions values(1,1,'new')`);
-  await db.run(sql`update users set username='unmetered'`);
+  await db.execute(sql`insert into sessions(user_id,token,expires_at) values(1,'new',now())`);
+  await db.execute(sql`update users set username='unmetered' where id=1`);
   assert.equal(await usage(db,1),start+5);
   assert.equal(await usage(db,0),start+5);
   for(const exporting of [false,true]) assert.deepEqual({...await loadBudget(db,1,exporting)},budget);
@@ -309,25 +286,22 @@ test("reopened workers retain prior burst pressure and totals", {timeout:60000},
   const {race,read}=await raceFixture(t,db.$client);
   const results=await race({action:"restart"});
   assert.deepEqual(results,[bytes,bytes]);
-  assert.equal(read("select tokens from storage_budget where owner=1").tokens,0);
-  assert.equal(read("select bytes from storage_totals where owner=1").bytes,bytes);
+  assert.equal(Number((await read("select tokens from storage_budget where owner=1")).tokens),0);
+  assert.equal(Number((await read("select bytes from storage_totals where owner=1")).bytes),bytes);
 });
 test("idle housekeeping retires expired challenges, old audit and stale buckets without requests",async t=>{
   const db=await setup(t);
-  await db.$client.executeMultiple(`
-    create table email_challenges(id integer primary key,user_id,email_key,attempts,expires_at);
-    create table password_resets(id integer primary key,user_id,expires_at);
-    insert into email_challenges values(1,1,'old',0,0),(2,2,'exhausted',3,9999999999999);
-    insert into password_resets values(1,1,0),(2,2,9999999999999);`);
-  await installAuthStorage(db.$client);
-  await db.$client.executeMultiple(`
+  await db.$client.query(`
+    insert into email_challenges(user_id,email_key,attempts,expires_at,token_hash,code_mac) values(1,'old',0,0,'a','a'),(2,'exhausted',3,9999999999999,'b','b');
+    insert into password_resets(user_id,expires_at,token_hash,credential_binding) values(1,0,'a','a'),(2,9999999999999,'b','b');`);
+  await db.$client.query(`
     insert into auth_audit values(1,0,'s','n','login','allowed');
     insert into auth_buckets values('a',0,1,0,0,0);`);
   const stats=await maintain(db);
   assert.equal(stats.logical,await usage(db,1));
   for(const table of ["auth_audit","auth_buckets","email_challenges"])
-    assert.equal((await db.$client.execute("select * from "+table)).rows.length,0,table);
-  assert.equal((await db.$client.execute("select id from password_resets")).rows[0].id,2);
+    assert.equal((await db.$client.query("select * from "+table)).rows.length,0,table);
+  assert.equal((await db.$client.query("select id from password_resets")).rows[0].id,2);
 });
 
 for(const action of ["write","export"])
@@ -337,8 +311,8 @@ for(const action of ["write","export"])
     await db.transaction(tx=>saveBudget(tx,1,{tokens:1,debt:0,touched:1000},exporting));
     const {race,read}=await raceFixture(t,db.$client);
     assert.deepEqual((await race({action})).sort(),[false,true]);
-    assert.equal(read("select tokens from "+(exporting?"storage_exports":"storage_budget")+" where owner=1").tokens,0);
-    assert.equal(read("select count(*) n from sheets").n,exporting?2:3);
+    assert.equal(Number((await read("select tokens from "+(exporting?"storage_exports":"storage_budget")+" where owner=1")).tokens),0);
+    assert.equal(Number((await read("select count(*)::int as n from sheets")).n),exporting?2:3);
   });
 
 test("cloning with shorter metadata fits the exact remaining quota even when the source is larger",async t=>{
@@ -349,7 +323,7 @@ test("cloning with shorter metadata fits the exact remaining quota even when the
   form.set("image","");
   const original=await sheetBytes(db,2);
   const reduced=original-Buffer.byteLength("CharacterGame")+2;
-  await db.run(sql`update storage_totals set bytes=${policy.accountBytes-reduced} where owner=1`);
+  await db.execute(sql`update storage_totals set bytes=${policy.accountBytes-reduced} where owner=1`);
   const copy=await duplicate(db,1,2,"clone",form);
   assert.equal(await sheetBytes(db,copy.id),reduced);
   assert.equal(await usage(db,1),policy.accountBytes);
@@ -361,7 +335,7 @@ test("restore at exact logical capacity charges upload bytes to activity only",a
   const json=encodeBackup(source)+" ".repeat(2048);
   const logical=await sheetBytes(db,1);
   assert.ok(logical<Buffer.byteLength(json));
-  await db.run(sql`update storage_totals set bytes=${policy.accountBytes-logical} where owner=1`);
+  await db.execute(sql`update storage_totals set bytes=${policy.accountBytes-logical} where owner=1`);
   const copy=await restoreBackup(db,1,json,true);
   assert.equal(await usage(db,1),policy.accountBytes);
   assert.equal(await sheetBytes(db,copy.id),logical);
@@ -436,7 +410,7 @@ test("streamed restore releases staged data on abort and rejects checksum failur
   await assert.rejects(restoreStream(db,1,new Request("https://example.org",{method:"POST",body}),true,root),/Invalid or damaged/);
   assert.deepEqual(await readdir(root),[]);
   assert.equal(await loadBudget(db,1),undefined);
-  assert.equal((await db.$client.execute("select count(*) n from sheets")).rows[0].n,2);
+  assert.equal((await db.$client.query("select count(*)::int as n from sheets")).rows[0].n,2);
 });
 
 test("streamed insert crosses batches, preserves split UTF-8 and rolls back on late insertion failure",async t=>{
@@ -455,13 +429,13 @@ test("streamed insert crosses batches, preserves split UTF-8 and rolls back on l
   })});
   const root=await mkdtemp(join(tmpdir(),"binder-batch-"));
   t.after(()=>rm(root,{recursive:true,force:true}));
-  await db.$client.execute("create trigger reject_late before insert on features when new.name='Feat 60' begin select raise(abort,'test late failure'); end");
-  await assert.rejects(restoreStream(db,2,request(),true,root),e=>String(e.cause??e).includes("test late failure"));
+  await db.$client.query("alter table features add constraint reject_late check(name <> 'Feat 60')");
+  await assert.rejects(restoreStream(db,2,request(),true,root),e=>String(e.cause??e).includes("reject_late"));
   assert.deepEqual(await readdir(root),[]);
   assert.equal(await usage(db,2),0);
   assert.equal(await loadBudget(db,2),undefined);
-  assert.equal((await db.$client.execute("select count(*) n from features")).rows[0].n,1);
-  await db.$client.execute("drop trigger reject_late");
+  assert.equal((await db.$client.query("select count(*)::int as n from features")).rows[0].n,1);
+  await db.$client.query("alter table features drop constraint reject_late");
   const copy=await restoreStream(db,2,request(),true,root);
   assert.deepEqual(await readdir(root),[]);
   assert.equal(encodeBackup(await db.transaction(tx=>snapshot(tx,copy.id,2,true))),json);

@@ -1,23 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
-import { relations } from "../src/db/schema.ts";
-import { installGuards } from "../src/db/guards.ts";
+import { database } from "./fixtures/database.mjs";
 import { seed } from "./fixtures/sheets.mjs";
 import { partyList, changeParty } from "../src/lib/parties.ts";
 test("private parties, reader membership, revocation and safe deletion", async (t) => {
-  const client = createClient({ url: "file::memory:" });
-  t.after(() => client.close());
-  const db = drizzle({ client, relations });
+  const {client,db} = await database(t);
   await seed(client);
-  await client.executeMultiple(`
- create table parties(id integer primary key,owner_id,name,image,colour);
- create table character_party_links(character_id references sheets(id) on delete cascade,party_id references parties(id) on delete cascade,primary key(character_id,party_id));
- insert into users values(1,'Alex'),(2,'Sam');
- insert into sheets values(3,2,'Shared','','Game',0,0,0,0),(4,2,'Private','','Game',0,0,0,0);
- insert into sheet_access values(3,1,0);`);
-  await installGuards(client);
+  await client.query(`
+ update users set username='Sam' where id=2;
+ insert into sheets(id,owner_id,name,image,system,is_blueprint) values(3,2,'Shared','','Game',false),(4,2,'Private','','Game',false); select setval('sheets_id_seq',(select max(id) from sheets));
+ insert into sheet_access(sheet_id,user_id,write_access) values(3,1,false);`);
   const save = (action, fields = {}, user = 1) => {
     const form = new FormData();
     for (const [key, value] of Object.entries({ action, party: 1, ...fields }))
@@ -45,7 +37,7 @@ test("private parties, reader membership, revocation and safe deletion", async (
   assert.equal(party.image, "portrait");
   assert.deepEqual(party.members.sort(), [2, 3]);
   await save("remove", { character: 2 });
-  await client.execute("delete from sheet_access where sheet_id=3");
+  await client.query("delete from sheet_access where sheet_id=3");
   assert.deepEqual((await partyList(db, 1)).groups[1].members, []);
   assert.ok(await save("delete", { party: 2, confirm: "wrong" }));
   await save("delete", { party: 2, confirm: "alpha" });

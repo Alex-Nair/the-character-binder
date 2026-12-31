@@ -1,3 +1,4 @@
+import { validId } from "@/db/id";
 import { executeEvent } from "./event";
 import { and, eq, sql } from "drizzle-orm";
 import {
@@ -51,6 +52,7 @@ export async function mutate(
   }
   function number(key: string, integer = false) {
     const value = Number(required(key));
+    if (key === "user" && !validId(value)) throw new Validation("Invalid user.");
     if (!Number.isFinite(value) || (integer && !Number.isSafeInteger(value)))
       throw new Validation(
         integer ? "Enter a whole number." : "Enter a number.",
@@ -93,7 +95,7 @@ export async function mutate(
     const [user] = await tx
       .select({ id: users.id })
       .from(users)
-      .where(sql`${users.username} = ${required("username")} COLLATE NOCASE`);
+      .where(sql`lower(${users.username} collate "pg_c_utf8") = lower(${required("username")} collate "pg_c_utf8")`);
     if (!user || user.id === sheet.ownerId)
       throw new Validation(
         "Choose an existing user other than yourself.",

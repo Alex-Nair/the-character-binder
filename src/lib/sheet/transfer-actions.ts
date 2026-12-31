@@ -1,4 +1,6 @@
 "use server";
+import { validId } from "@/db/id";
+import { consistentRead } from "@/db/auth-storage";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/account";
@@ -52,12 +54,8 @@ export async function destinations() {
 }
 export async function parents(id: number) {
   const user = await userId();
-  if (!Number.isSafeInteger(id)) return null;
-  const state = await (
-    await getDb()
-  ).transaction((tx) => snapshot(tx, id, user, false), {
-    behavior: "deferred",
-  });
+  if (!validId(id)) return null;
+  const state = await consistentRead(await getDb(), tx => snapshot(tx,id,user,false));
   if (!state || state.role === "READER") return null;
   return {
     categories: state.cats.map(({ id, name }) => ({ id, name })),

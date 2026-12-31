@@ -1,13 +1,15 @@
 "use server";
+import { validId } from "@/db/id";
+import { authWrite, lockUser } from "@/db/auth-storage";
 import { authPolicy } from "@/lib/server-policy";
 
-import { and, eq, exists } from "drizzle-orm";
+import { and, eq, exists, gt } from "drizzle-orm";
 import { headers } from "next/headers";
 import { rotatePassword, verifiedCredential } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { getDb } from "@/db";
-import { accounts, users } from "@/db/schema";
+import { accounts, users, sessions } from "@/db/schema";
 import { revokeSession } from "@/lib/account-sessions";
 import { getSession } from "@/lib/account";
 import { allowAttempt, loginOutcome } from "@/lib/auth-limit";
@@ -22,7 +24,7 @@ import { findUser } from "@/lib/users";
 export async function endSession(target: number) {
   const session = await getSession();
   if (!session) redirect("/login");
-  if (!Number.isSafeInteger(target) || target < 1) return;
+  if (!validId(target)) return;
   const attempt = await allowAttempt("account", String(session.user.id));
   if (typeof attempt !== "number") return attempt.retry;
   const revoked = await revokeSession(await getDb(), Number(session.user.id), Number(session.session.id), target);
@@ -83,6 +85,9 @@ export async function changeAccount(
     await loginOutcome(attempt, challenge ? "challenge" : "delivery-error");
     return challenge ? { challenge } : { form: deliveryError };
   }
+  const active = exists(db.select({ id: sessions.id }).from(sessions).where(and(
+    eq(sessions.id, Number(session.session.id)), eq(sessions.userId, id), gt(sessions.expiresAt, new Date()),
+  )));
   const unchanged = hash
     ? exists(
         db
@@ -128,11 +133,13 @@ export async function changeAccount(
     }
     if (await findUser(operation, value)) return taken;
     try {
-      const rows = await db
-        .update(users)
+      const rows = await authWrite(db, async tx => {
+        if (!await lockUser(tx,id)) return [];
+        return tx.update(users)
         .set({ username: value })
-        .where(and(eq(users.id, id), eq(users[operation], old), unchanged))
+        .where(and(eq(users.id, id), eq(users[operation], old), active, unchanged))
         .returning({ id: users.id });
+      });
       if (!rows.length) return stale;
     } catch (error) {
       if (await findUser(operation, value)) return taken;
@@ -155,16 +162,18 @@ export async function changeAccount(
 
     // Match the verified hash again at write time in case another session changed it.
     if (operation === "delete") {
-      const deleted = await db
-        .delete(users)
+      const deleted = await authWrite(db, async tx => {
+        if (!await lockUser(tx,id)) return [];
+        return tx.delete(users)
         .where(
           and(
             eq(users.id, id),
             eq(users.username, session.user.name),
-            unchanged,
+            active, unchanged,
           ),
         )
         .returning({ id: users.id });
+      });
       if (!deleted.length) return stale;
       await loginOutcome(attempt, "success");
       return logout();

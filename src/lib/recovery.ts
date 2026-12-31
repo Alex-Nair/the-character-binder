@@ -6,7 +6,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { and, eq, exists, gt, lt, lte, or, sql } from "drizzle-orm";
-import { authWrite, type DB, type Tx } from "@/db/auth-storage";
+import { authWrite, lockUser, type DB, type Tx } from "@/db/auth-storage";
 import {
   users,
   accounts,
@@ -68,11 +68,12 @@ export function issueCode(db: DB, input: Challenge, token: string) {
   return authWrite(db, tx => createCode(tx, input, token));
 }
 async function createCode(db: Tx, input: Challenge, token: string) {
-  await cleanChallenges(db);
+  if (input.userId !== undefined && !await lockUser(db, input.userId)) return;
+  await db.execute(sql`select pg_advisory_xact_lock(742014,hashtext(lower(${input.email} collate "pg_c_utf8")))`);
   const [exists] = await db
     .select({ id: users.id })
     .from(users)
-    .where(sql`lower(${users.email}) = ${input.email.toLowerCase()}`);
+    .where(sql`lower(${users.email} collate "pg_c_utf8") = lower(${input.email} collate "pg_c_utf8")`);
   // A signup for an existing address must never cancel its owner's login code.
   if (input.userId !== undefined && input.purpose) {
     if (exists?.id !== input.userId) return;
@@ -104,7 +105,7 @@ export async function confirmCode(
   if (typeof token !== "string" || typeof code !== "string" || !/^[\w-]{43}$/.test(token)) return false;
   return authWrite(db,
     async (tx) => {
-      await cleanChallenges(tx);
+      if (input.userId !== undefined && !await lockUser(tx, input.userId)) return false;
       const [row] = await tx
         .update(codes)
         .set({ attempts: sql`${codes.attempts}+1` })
@@ -167,7 +168,7 @@ export function issueReset(db: DB, email: string) {
   return authWrite(db, tx => createReset(tx, email));
 }
 async function createReset(db: Tx, email: string) {
-  await cleanChallenges(db);
+
   const [user] = await db
     .select({ id: users.id, email: users.email, password: accounts.password })
     .from(users)
@@ -175,7 +176,7 @@ async function createReset(db: Tx, email: string) {
       accounts,
       and(eq(users.id, accounts.userId), eq(accounts.providerId, "credential")),
     )
-    .where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
+    .where(sql`lower(${users.email} collate "pg_c_utf8") = lower(${email} collate "pg_c_utf8")`).for("update", { of: users });
   if (!user?.password) return;
   await db.delete(resets).where(eq(resets.userId, user.id));
   const token = newToken();
@@ -215,9 +216,9 @@ export async function redeem(db: DB, token: string, password: string) {
   const hash = await hashPassword(password);
   return authWrite(db,
     async (tx) => {
-      await cleanChallenges(tx);
+
       const id = await resetTarget(tx, token);
-      if (!id) return false;
+      if (!id || !await lockUser(tx, id) || await resetTarget(tx, token) !== id) return false;
       const [claimed] = await tx.delete(resets).where(and(
         eq(resets.token, digest(token)), gt(resets.expires, Date.now()),
       )).returning();

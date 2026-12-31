@@ -26,7 +26,7 @@ async function* lines(file: string) {
 }
 
 // Stage only validated rows in private, server-named files. A network client
-// never holds the SQLite writer lock. Cross-row checks use IDs, not whole rows.
+// never holds a database connection. Cross-row checks use IDs, not whole rows.
 export async function restoreStream(db: DB, owner: number, request: Request, blueprint: boolean, stagingRoot = tmpdir()) {
   const dir = await mkdtemp(join(stagingRoot,"binder-import-"));
   try {

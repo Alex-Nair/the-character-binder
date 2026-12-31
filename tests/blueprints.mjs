@@ -1,8 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
-import { relations } from "../src/db/schema.ts";
+import { database } from "./fixtures/database.mjs";
 import { readSheet } from "../src/lib/sheet/data.ts";
 import { previewEvent } from "../src/lib/sheet/event.ts";
 import { checkRevision, writeSheet } from "../src/lib/sheet/sync.ts";
@@ -16,10 +14,9 @@ import { insertCharacter } from "../src/lib/sheet/create-character.ts";
 
 import {seed} from "./fixtures/sheets.mjs";
 
-test("blueprint permissions, layout, placement, conflicts and isolated event previews", async () => {
-  const client = createClient({ url: "file::memory:" });
-  try {
-    const db = drizzle({ client, relations });
+test("blueprint permissions, layout, placement, conflicts and isolated event previews", async t => {
+  const {client,db} = await database(t);
+  {
     await seed(client);
     const read = (user) => db.transaction((tx) => readSheet(tx, 1, user, true));
     const owner = await read(1),
@@ -131,19 +128,16 @@ test("blueprint permissions, layout, placement, conflicts and isolated event pre
       ).data.Event.length,
       0,
     );
-  } finally {
-    client.close();
+
   }
 });
 
 test("reader creates an independent character with working scripts and no inherited grants", async (t) => {
-  const client = createClient({ url: "file::memory:" });
-  t.after(() => client.close());
-  const db = drizzle({ client, relations });
+  const {client,db} = await database(t);
   await seed(client);
-  await client.executeMultiple(`
-    insert into variables values(1,2,'Armour','armour','Shield','Blue',2,0,'STANDARD',0,1);
-    insert into events values(1,2,'Damage','Sword','Red',3,'Hit','Strike','hp-=5',0,1);
+  await client.query(`
+    insert into variables(id,section_id,name,identifier,icon,colour,sort_order,has_maximum,type,bar,hidden) values(1,2,'Armour','armour','Shield','Blue',2,false,'STANDARD',false,true); select setval('variables_id_seq',(select max(id) from variables));
+    insert into events(id,section_id,name,icon,colour,sort_order,subtitle,description,function_code,hide_description,hidden) values(1,2,'Damage','Sword','Red',3,'Hit','Strike','hp-=5',false,true); select setval('events_id_seq',(select max(id) from events));
   `);
   const fields = {
     ownerId: 2,
@@ -187,15 +181,15 @@ test("reader creates an independent character with working scripts and no inheri
       .value,
     80,
   );
-  await client.execute("delete from sheet_access where user_id=2");
+  await client.query("delete from sheet_access where user_id=2");
   assert.equal(await create(1), null);
   assert.equal((await read(id)).Statistic[0].value, 75);
-  await client.execute(
-    "create trigger fail before insert on events begin select raise(abort,'copy failed'); end",
+  await client.query(
+    "alter table events add constraint fail check(false) not valid",
   );
   await assert.rejects(insertCharacter(db, { ...fields, ownerId: 1 }, 1));
   assert.equal(
-    (await client.execute("select count(*) n from sheets")).rows[0].n,
+    (await client.query("select count(*)::int as n from sheets")).rows[0].n,
     4,
   );
 });

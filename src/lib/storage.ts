@@ -1,6 +1,7 @@
+import { sql } from "drizzle-orm";
 import { authWrite, type DB, type Tx } from "@/db/auth-storage";
 import {
-  capacity, changedOwners, clearChanges, installStorage, loadBudget, refreshSheets, saveBudget, usage,
+  changedOwners, lockBudget, loadBudget, saveBudget, usage,
 } from "@/db/storage";
 import { charge, type StorageLimits, type Budget } from "./storage-policy";
 import { storagePolicy, exportPolicy } from "./server-policy";
@@ -40,42 +41,38 @@ export async function admit(db: DB | Tx, actor: number, owner: number | null,
 }
 
 export async function reserveExport(tx: Tx, actor: number, bytes: number, now = Date.now()) {
-  const next = spend(await loadBudget(tx, actor, true), bytes, now, exportPolicy, true);
+  const next = spend(await lockBudget(tx, actor, true), bytes, now, exportPolicy, true);
   await saveBudget(tx, actor, next, true);
 }
 
 // Owner quota and actor activity are independent. Only trusted server code
-// supplies actor IDs, clocks, limits and the physical capacity probe.
+// supplies actor IDs, clocks, and limits.
 export async function meteredWrite<T>(db: DB, work: (tx: Tx) => Promise<T>,
   bulk = false, limits: StorageLimits = storagePolicy, clock = Date.now,
-  actor?: number, probe = capacity, minimumCharge = 0) {
-  await installStorage(db.$client);
+  actor?: number, minimumCharge = 0) {
   return authWrite(db, async tx => {
-    await clearChanges(tx);
+    await tx.execute(sql`set local binder.meter = 'on'`);
     const result = await work(tx);
-    await refreshSheets(tx);
+
     const changes = await changedOwners(tx);
     const charges = new Map<number, number>();
     for (const { owner, bytes, delta } of changes) {
       if (delta <= 0) continue;
-      if (owner === 0) {
-        const stats = await probe(tx);
-        if (stats.freeFraction <= limits.minimumFreeFraction ||
-            (limits.aggregateBytes !== null && bytes > limits.aggregateBytes))
-          throw new Validation(diskFull);
-        continue;
-      }
+
       if (bytes > limits.accountBytes) throw new Validation(full);
       const payer = actor ?? owner;
       charges.set(payer, (charges.get(payer) ?? 0) + delta);
     }
     for (const [payer, bytes] of charges) {
-      const previous = await loadBudget(tx, payer);
+      const previous = await lockBudget(tx, payer);
       const next = bulk ? spend(previous, Math.max(bytes, minimumCharge), clock(), limits)
         : charge(previous, bytes, false, clock(), limits)!;
       await saveBudget(tx, payer, next);
     }
-    await clearChanges(tx);
+    if (limits.aggregateBytes !== null && changes.reduce((sum,c)=>sum+c.delta,0)>0) {
+      await tx.execute(sql`select pg_advisory_xact_lock(742017,0)`);
+      if (await usage(tx,0)>limits.aggregateBytes) throw new Validation(diskFull);
+    }
     return result;
   });
 }

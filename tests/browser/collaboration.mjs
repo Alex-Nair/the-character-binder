@@ -1,3 +1,4 @@
+import { temporaryPostgres } from "../fixtures/postgres.mjs";
 // Run from the project root, with Playwright Core installed as described in STORAGE.md.
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -8,10 +9,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "../../.next/qa-browser/node_modules/playwright-core/index.mjs";
 
 const dir = await mkdtemp(".next/qa-browser/run-");
+const postgres = await temporaryPostgres();
 const port = 31000 + Math.floor(Math.random()*20000);
 const origin = "http://127.0.0.1:"+port;
 Object.assign(process.env, {
-  DB_FILE_NAME:"file:"+dir+"/test.db", BETTER_AUTH_URL:origin,
+  DATABASE_URL:postgres.url, BETTER_AUTH_URL:origin,
   BETTER_AUTH_SECRET:randomBytes(32).toString("hex"), RESEND_API:"",
   NEXT_TELEMETRY_DISABLED:"1",
 });
@@ -42,11 +44,11 @@ try {
     return page;
   }
   const owner=await player("Owner"), peer=await player("Player");
-  await db.run(sql`update users set email_verified=1`);
+  await db.execute(sql`update users set email_verified=true`);
   await meteredWrite(db,async tx=>{
-    await tx.run(sql`insert into sheets(owner_id,name,system) values(1,'Campaign','Example')`);
-    await tx.run(sql`insert into categories(sheet_id,name) values(1,'Equipment')`);
-    await tx.run(sql`insert into sheet_access(sheet_id,user_id,write_access) values(1,2,0)`);
+    await tx.execute(sql`insert into sheets(owner_id,name,system) values(1,'Campaign','Example')`);
+    await tx.execute(sql`insert into categories(sheet_id,name) values(1,'Equipment')`);
+    await tx.execute(sql`insert into sheet_access(sheet_id,user_id,write_access) values(1,2,false)`);
   });
   server=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port",String(port)],{stdio:["ignore","ignore","inherit"]});
   for(let i=0;i<120;i++){
@@ -57,12 +59,15 @@ try {
   async function open(page){
     await page.goto("/characters/1",{timeout:90000,waitUntil:"domcontentloaded"});
     await visible(page.getByRole("heading",{name:"Campaign"}));
+    // Wait for hydration before interacting with server-rendered controls.
+    await page.waitForResponse(r=>r.request().method()==="POST" && r.url()===origin+"/characters/1" && r.ok(),{timeout:30000});
   }
   await open(owner);
   await open(peer);
   assert.equal(await button(peer,"Add to sheet").count(),0);
   async function grant(write){
     await click(owner,"Character settings");
+    await visible(owner.getByRole("dialog"));
     await click(owner,"Manage access");
     await owner.locator('input[name="username"]').fill("Player");
     await owner.locator('input[name="writeAccess"]').setChecked(write);
@@ -103,7 +108,7 @@ try {
   });
   await Promise.all([prompt,click(peer,"Save")]);
   assert.equal(await input(peer).inputValue(),"Peer draft");
-  assert.equal((await db.$client.execute("select name from categories where id=1")).rows[0].name,"Owner edit");
+  assert.equal((await db.$client.query("select name from categories where id=1")).rows[0].name,"Owner edit");
   console.log("PASS concurrent edits, cancellation preserves draft and committed edit");
   await revoke();
   await grant(false);
@@ -132,14 +137,14 @@ try {
   assert.equal((await send(owner.context(),origin,"text/plain")).status(),403);
   const guest=await browser.newContext();
   assert.equal((await send(guest)).status(),401);
-  await db.run(sql`update sessions set expires_at=0 where user_id=2`);
+  await db.execute(sql`update sessions set expires_at=to_timestamp(0) where user_id=2`);
   assert.equal((await send(peer.context())).status(),401);
-  assert.equal((await db.$client.execute("select count(*) n from sheets")).rows[0].n,2);
+  assert.equal((await db.$client.query("select count(*)::int as n from sheets")).rows[0].n,2);
   console.log("PASS live HTTP session expiry, guest, media type and origin checks");
   // Grow the sheet after the editor loads. JSON escaping takes this field past
   // 50 MB even though it consumes only about 25 MB of logical storage.
   await click(owner,"Character settings");
-  await meteredWrite(db,tx=>tx.run(sql`update sheets set image=${'"'.repeat(25000001)} where id=2`));
+  await meteredWrite(db,tx=>tx.execute(sql`update sheets set image=${'"'.repeat(25000001)} where id=2`));
   await click(owner,"Download JSON");
   await visible(button(owner,"Download offline archive"));
   assert.match(await owner.getByRole("alert").last().innerText(),/offline use only/);
@@ -156,6 +161,7 @@ try {
     server.kill();
     await done;
   }
-  db?.$client.close();
+  await db?.$client.end();
+  await postgres.close();
   await rm(dir,{recursive:true,force:true,maxRetries:5});
 }

@@ -1,3 +1,5 @@
+import { validId } from "@/db/id";
+import { consistentRead, lockSheets } from "@/db/auth-storage";
 import { and, eq } from "drizzle-orm";
 import type { getDb } from "@/db";
 import { parties, characterPartyLinks as links } from "@/db/schema";
@@ -6,18 +8,18 @@ import { sheetTransaction, checkRevision } from "./sheet/sync";
 
 type DB = Awaited<ReturnType<typeof getDb>>;
 export async function partyList(db: DB, user: number) {
-  const [rows, members, characters] = await Promise.all([
-    db
+  const [rows, members, characters] = await consistentRead(db, async tx => [
+    await tx
       .select({ id: parties.id, name: parties.name, image: parties.image })
       .from(parties)
       .where(eq(parties.ownerId, user)),
-    db
+    await tx
       .select({ party: links.partyId, character: links.characterId })
       .from(links)
       .innerJoin(parties, eq(parties.id, links.partyId))
       .where(eq(parties.ownerId, user)),
-    listSheets(db, user, "character"),
-  ]);
+    await listSheets(tx, user, "character"),
+  ] as const);
   const ids = new Map<number, number[]>();
   for (const { party, character } of members) {
     const group = ids.get(party) ?? [];
@@ -54,9 +56,10 @@ export function changeParty(db: DB, user: number, form: FormData) {
         .values({ ownerId: user, name, image, colour: "White" });
       return;
     }
-    if (!Number.isSafeInteger(partyId)) return "Party unavailable.";
+    if (!validId(partyId)) return "Party unavailable.";
+    if ((action === "add" || action === "remove") && validId(characterId)) await lockSheets(tx,characterId);
     const own = and(eq(parties.id, partyId), eq(parties.ownerId, user));
-    const [party] = await tx.select().from(parties).where(own);
+    const [party] = await tx.select().from(parties).where(own).for("update");
     if (!party) return "Party unavailable.";
     if (action === "edit")
       await tx.update(parties).set({ name, image }).where(own);
@@ -64,7 +67,7 @@ export function changeParty(db: DB, user: number, form: FormData) {
       if (value("confirm") !== party.name) return "Enter the exact party name.";
       await tx.delete(parties).where(own);
     } else if (
-      Number.isSafeInteger(characterId) &&
+      validId(characterId) &&
       (action === "add" || action === "remove")
     ) {
       if (action === "remove") {

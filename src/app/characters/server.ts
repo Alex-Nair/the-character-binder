@@ -1,5 +1,6 @@
 "use server";
 
+import { validId } from "@/db/id";
 import { listSheets } from "@/lib/sheet/list";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -54,7 +55,7 @@ export async function createCharacter(data: FormData) {
   )
     return unavailable;
   const blueprintId = selected ? Number(selected) : null;
-  if (blueprintId !== null && !Number.isSafeInteger(blueprintId))
+  if (blueprintId !== null && !validId(blueprintId))
     return unavailable;
   let character;
   try {

@@ -1,3 +1,4 @@
+import { lockSheets } from "@/db/auth-storage";
 import type { getDb } from "@/db";
 import {
   categories,
@@ -18,6 +19,7 @@ export async function insertCharacter(
 ) {
   await admitCopy(db, fields.ownerId, blueprintId ?? undefined);
   return sheetTransaction(db, async (tx) => {
+    if (blueprintId !== null) await lockSheets(tx,blueprintId);
     // Recheck access and copy raw definitions, including scripts hidden from readers.
     const source =
       blueprintId === null
@@ -74,7 +76,7 @@ export async function copyContent(
       .returning({ id: sections.id });
     sectionIds.set(id, copy.id);
   }
-  // Bound each multi-row insert to stay within SQLite's parameter limit.
+  // Bound each multi-row insert to stay within the driver parameter limit.
   function* batches<T extends { id: number; sectionId: number }>(rows: T[]) {
     for (let i = 0; i < rows.length; i += 50) {
       yield rows.slice(i, i + 50).map(({ id, sectionId, ...fields }) => {

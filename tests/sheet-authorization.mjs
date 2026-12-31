@@ -1,21 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
-import { relations } from "../src/db/schema.ts";
+import { database } from "./fixtures/database.mjs";
 import { seed } from "./fixtures/sheets.mjs";
 import { snapshot } from "../src/lib/sheet/data.ts";
 import { checkRevision, writeSheet } from "../src/lib/sheet/sync.ts";
 
 async function fixture(t, blueprint) {
-  const client = createClient({ url: "file::memory:" });
-  t.after(() => client.close());
+  const {client,db} = await database(t);
   await seed(client);
-  await client.executeMultiple(`
-    INSERT INTO users VALUES(1,'Owner'),(2,'Reader'),(3,'Writer'),(4,'Other');
-    INSERT INTO sheet_access VALUES(2,2,0),(2,3,1);
+  await client.query(`
+    update users set username=(array['Owner','Reader','Writer','Other'])[id] where id<=4;
+    insert into sheet_access(sheet_id,user_id,write_access) values(2,2,false),(2,3,true);
   `);
-  const db = drizzle({ client, relations });
   const id = blueprint ? 1 : 2;
   const form = new FormData();
   form.set("action", "metadata");
@@ -28,7 +24,7 @@ async function fixture(t, blueprint) {
     read: user => db.transaction(tx => snapshot(tx, id, user, blueprint)),
     poll: user => checkRevision(db, id, user, blueprint),
     write: user => writeSheet(db, id, user, form, [], blueprint),
-    revoke: () => client.execute("DELETE FROM sheet_access WHERE user_id=3"),
+    revoke: () => client.query("DELETE FROM sheet_access WHERE user_id=3"),
     wrongKind: () => checkRevision(db, id, 1, !blueprint),
     form,
   };

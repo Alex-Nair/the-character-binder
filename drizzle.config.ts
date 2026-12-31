@@ -1,9 +1,10 @@
 import "dotenv/config";
 import { defineConfig } from "drizzle-kit";
+import { databaseUrl } from "./src/db/pool";
 
 export default defineConfig({
-  dialect: "sqlite",
+  dialect: "postgresql",
   schema: "./src/db/schema.ts",
   out: "./drizzle",
-  dbCredentials: { url: process.env.DB_FILE_NAME ?? "file:local.db" },
+  dbCredentials: { url: databaseUrl() },
 });

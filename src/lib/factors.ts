@@ -1,8 +1,8 @@
 import { and, eq, gt, ne } from "drizzle-orm";
 import { accounts, emailFactors, sessions, users } from "@/db/schema";
 import type { DB, Tx } from "@/db/auth-storage";
-import { authWrite } from "@/db/auth-storage";
-import { createAuth } from "./auth";
+import { authWrite, lockUser } from "@/db/auth-storage";
+import { createAuth, publishSession } from "./auth";
 import { confirmCode, type Challenge } from "./recovery";
 
 export async function factorEnabled(db: DB | Tx, id: number) {
@@ -45,13 +45,15 @@ type Login = NonNullable<Awaited<ReturnType<typeof loginState>>>;
 export async function completeLogin(db: DB, input: Login, password: string, headers: Headers,
   challenge?: { token: string; code: string }) {
   const commit = async (tx: Tx) => {
+    if (!await lockUser(tx, input.userId)) throw new Error("Login changed");
     const live = await loginState(tx, input.email);
     if (!live || live.userId !== input.userId || live.purpose !== input.purpose || live.binding !== input.binding)
       throw new Error("Login changed");
     if (live.purpose === "legacy")
       await tx.update(users).set({ emailVerified: true }).where(eq(users.id, live.userId));
     const auth = await createAuth(tx, live.purpose === "login" ? live.userId : undefined);
-    await auth.api.signInEmail({ headers, body: { email: live.email, password } });
+    const result = await auth.api.signInEmail({ returnHeaders: true, headers, body: { email: live.email, password } });
+    publishSession(tx, result.headers);
   };
   if (input.purpose) {
     if (!challenge) return false;

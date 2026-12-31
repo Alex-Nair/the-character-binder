@@ -3,12 +3,11 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import bcrypt from "bcrypt";
 import { breachError, newPasswordError, hashPassword, verifyPassword } from "../src/lib/password.ts";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
+import { database } from "./fixtures/database.mjs";
+import { drizzle } from "drizzle-orm/node-postgres";
 import { relations } from "../src/db/schema.ts";
 import { createAuth, rotatePassword, verifiedCredential } from "../src/lib/auth.ts";
 import { validateSignup } from "../src/app/signup/server.ts";
-import { installAuthStorage } from "../src/db/auth-storage.ts";
 import { loginState, completeLogin, changeFactor, factorEnabled } from "../src/lib/factors.ts";
 import { activeSessions, revokeSession } from "../src/lib/account-sessions.ts";
 import { newToken, issueCode } from "../src/lib/recovery.ts";
@@ -16,10 +15,7 @@ import { recordAttempt, settleAttempt, networkOf } from "../src/lib/auth-limit.t
 
 test("auth attempts share a case-insensitive window per action", async t => {
   process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
-  const client = createClient({ url: "file::memory:" });
-  t.after(() => client.close());
-  await installAuthStorage(client);
-  const db = drizzle({ client, relations });
+  const {client,db} = await database(t);
   const allowAttempt = (action, identity) => recordAttempt(db, action, identity, "unknown");
   t.mock.timers.enable({ apis: ["Date"], now: 100000 });
   for (let i = 0; i < 3; i++) assert.ok(await allowAttempt("login", "A@example.com"));
@@ -33,26 +29,13 @@ test("auth attempts share a case-insensitive window per action", async t => {
 async function authFixture(t) {
   process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
   process.env.BETTER_AUTH_URL = "http://localhost:3000";
-  const client = createClient({ url: "file::memory:" });
-  t.after(() => client.close());
-  await client.executeMultiple(`
-    CREATE TABLE email_challenges(id integer primary key,user_id,token_hash unique,code_mac,expires_at,attempts default 0);
-    CREATE TABLE password_resets(id integer primary key,user_id,token_hash unique,credential_binding,expires_at);
-    CREATE TABLE users(id INTEGER PRIMARY KEY, username, email, email_verified, image, created_at, updated_at);
-    CREATE TABLE accounts(id INTEGER PRIMARY KEY, user_id INTEGER, account_id, provider_id,
-      password_hash, access_token, refresh_token, id_token, access_token_expires_at,
-      refresh_token_expires_at, scope, created_at, updated_at);
-    CREATE TABLE sessions(id INTEGER PRIMARY KEY, user_id INTEGER, token, expires_at,
-      ip_address, user_agent, created_at, updated_at);
-  `);
-  await installAuthStorage(client);
-  const db = drizzle({ client, relations });
+  const {client,db} = await database(t);
   const { api } = await createAuth(db);
   const body = { email: "test@example.com", password: "the orchard at twilight" };
   const signup = await api.signUpEmail({
     body: { ...body, name: "Tester" }, returnHeaders: true,
   });
-  await client.execute("UPDATE users SET email_verified=1");
+  await client.query("UPDATE users SET email_verified=true");
   return { client, db, api, body, signup };
 }
 test("Better Auth signup, database session, revocation and password login", async t => {
@@ -68,7 +51,7 @@ test("Better Auth signup, database session, revocation and password login", asyn
   const active = new Headers({ cookie: login.headers.getSetCookie()[0].split(";")[0] });
   const other = await api.signInEmail({ body, returnHeaders: true });
   const second = new Headers({ cookie: other.headers.getSetCookie()[0].split(";")[0] });
-  const previous = (await client.execute("SELECT password_hash FROM accounts")).rows[0].password_hash;
+  const previous = (await client.query("SELECT password_hash FROM accounts")).rows[0].password_hash;
   assert.match(previous, /^\$argon2id\$v=19\$m=19456,t=2,p=1\$/);
   const next = "another orchard at dawn";
   assert.equal(await verifiedCredential(db, 1, ""), null);
@@ -79,7 +62,7 @@ test("Better Auth signup, database session, revocation and password login", asyn
   assert.equal((await api.getSession({ headers: fresh })).user.name, "Tester");
   assert.equal(await api.getSession({ headers: active }), null);
   assert.equal(await api.getSession({ headers: second }), null);
-  assert.equal((await client.execute("SELECT COUNT(*) AS n FROM sessions")).rows[0].n, 1);
+  assert.equal((await client.query("SELECT count(*)::int as n FROM sessions")).rows[0].n, 1);
   assert.equal(await rotatePassword(db, fresh, 1, previous, body.password, next), false);
   await assert.rejects(api.signInEmail({ body }), { statusCode: 401 });
   assert.equal((await api.signInEmail({ body: { ...body, password: next } })).user.name, "Tester");
@@ -156,12 +139,12 @@ test("email factor opt-in and opt-out require distinct session-bound codes", asy
   const next = newToken(), second = await issueCode(db, disable, next);
   assert.equal(await changeFactor(db, disable, next, second), true);
   assert.equal(await factorEnabled(db, 1), false);
-  assert.equal((await client.execute("SELECT count(*) n FROM sessions")).rows[0].n, 1);
+  assert.equal((await client.query("SELECT count(*)::int as n FROM sessions")).rows[0].n, 1);
 });
 
 test("legacy accounts verify ownership on next login without enabling two-step login", async t => {
   const { db, body, client } = await authFixture(t);
-  await client.execute("UPDATE users SET email_verified=0");
+  await client.query("UPDATE users SET email_verified=false");
   const state = await loginState(db, body.email);
   assert.equal(state.purpose, "legacy");
   const token = newToken(), code = await issueCode(db, state, token);
@@ -173,7 +156,7 @@ test("legacy accounts verify ownership on next login without enabling two-step l
 test("session management only revokes another session owned by the signed-in user", async t => {
   const { db, api, body, client } = await authFixture(t);
   await api.signInEmail({ body });
-  await client.execute("INSERT INTO sessions(id,user_id,expires_at) VALUES (3,2,2147483647)");
+  await client.query("insert into users(username,email) values('Other','other'); INSERT INTO sessions(id,user_id,expires_at,token) VALUES (3,2,to_timestamp(2147483647),'other')");
   assert.equal(await revokeSession(db, 1, 1, 1), false);
   assert.equal(await revokeSession(db, 1, 1, 3), false);
   assert.equal(await revokeSession(db, 1, 99, 2), false);
@@ -191,7 +174,7 @@ test("network limits cover different accounts and persist across database handle
   assert.equal(await recordAttempt(db, "signup", "different", "192.0.2.1", 20999), null);
   assert.ok(await recordAttempt(other, "login", "different", "192.0.2.2", 20999));
   assert.ok(await recordAttempt(db, "login", "different", "192.0.2.1", 21000));
-  const audit = (await client.execute("SELECT * FROM auth_audit")).rows;
+  const audit = (await client.query("SELECT * FROM auth_audit")).rows;
   assert.equal(audit.filter(r => r.outcome === "blocked:network").length, 2);
   assert.doesNotMatch(JSON.stringify(audit), /192\.0\.2|name0|different/);
 });
@@ -226,11 +209,11 @@ test("distinct failed logins trigger a shared spray cooldown without blocking ot
   for (let i = 0; i < 10; i++) {
     const id = await recordAttempt(db, "login", "person" + i, network, 1000);
     assert.ok(id);
-    await client.execute({ sql: "UPDATE auth_audit SET outcome='invalid' WHERE id=?", args: [id] });
+    await client.query("UPDATE auth_audit SET outcome='invalid' WHERE id=$1",[id]);
   }
   assert.ok(await recordAttempt(db, "login", "new", network, 2000));
   assert.equal(await recordAttempt(db, "login", "different", network, 3000), null);
-  assert.equal((await client.execute("SELECT outcome FROM auth_audit ORDER BY id DESC LIMIT 1")).rows[0].outcome, "blocked:spray");
+  assert.equal((await client.query("SELECT outcome FROM auth_audit ORDER BY id DESC LIMIT 1")).rows[0].outcome, "blocked:spray");
   assert.ok(await recordAttempt(db, "login", "different", "192.0.2.61", 3000));
   assert.equal(await recordAttempt(db, "login", "different", network, 12999), null);
   assert.ok(await recordAttempt(db, "login", "different", network, 13000));
@@ -256,7 +239,7 @@ test("sixteen players sharing an address can complete two-step login together",a
       if(outcome) await settleAttempt(db,id,outcome);
     }
   }
-  assert.equal((await client.execute("select hits from auth_buckets where key like 'net:%'")).rows[0].hits,20);
+  assert.equal((await client.query("select hits from auth_buckets where key like 'net:%'")).rows[0].hits,20);
 });
 test("success credit is one-time, local to the source and never refunds failures",async t=>{
   const {db,client}=await authFixture(t);
@@ -266,7 +249,7 @@ test("success credit is one-time, local to the source and never refunds failures
     await settleAttempt(db,id,outcome);
     await settleAttempt(db,id,"success");
   }
-  assert.equal((await client.execute("select hits from auth_buckets where key like 'login:%'")).rows[0].hits,2.25);
+  assert.equal((await client.query("select hits from auth_buckets where key like 'login:%'")).rows[0].hits,2.25);
 });
 test("mail uses a common normalized recipient budget across networks",async t=>{
   const {db}=await authFixture(t);
@@ -279,8 +262,8 @@ test("logging prunes audit and bucket data at the retention boundary",async t=>{
   await recordAttempt(db,"login","old","a",0);
   await recordAttempt(db,"login","new","b",1);
   await recordAttempt(db,"account","new","c",authPolicy.retention);
-  assert.deepEqual((await client.execute("select time from auth_audit order by time")).rows.map(r=>r.time),[1,authPolicy.retention]);
-  assert.equal((await client.execute("select * from auth_buckets where touched=0")).rows.length,0);
+  assert.deepEqual((await client.query("select time::float8 from auth_audit order by time")).rows.map(r=>r.time),[1,authPolicy.retention]);
+  assert.equal((await client.query("select * from auth_buckets where touched=0")).rows.length,0);
 });
 
 test("anonymous signup and recovery requests leave two slots for password-proven mail",async t=>{
@@ -296,27 +279,22 @@ test("anonymous signup and recovery requests leave two slots for password-proven
 test("audit row ceiling applies even during a burst within retention",async t=>{
   const {db,client}=await authFixture(t);
   await recordAttempt(db,"login","old","network",0);
-  await client.execute({sql:"update sqlite_sequence set seq=? where name='auth_audit'",args:[authPolicy.maxAuditRows]});
+  await client.query("select setval('auth_audit_id_seq',$1)",[authPolicy.maxAuditRows]);
   await recordAttempt(db,"account","new","network",1);
-  assert.deepEqual((await client.execute("select id from auth_audit")).rows.map(row=>row.id),[authPolicy.maxAuditRows+1]);
+  assert.deepEqual((await client.query("select id from auth_audit")).rows.map(row=>row.id),[authPolicy.maxAuditRows+1]);
 });
 
 test("deployment check requires recent matching audit entries from distinct networks",async t=>{
   const {checkIngress}=await import("../scripts/capacity.mjs");
-  const {DatabaseSync}=await import("node:sqlite");
   const {db,client}=await authFixture(t);
-  const audit=new DatabaseSync(":memory:");
-  t.after(()=>{audit.close();delete process.env.AUTH_TRUSTED_IP_HEADER;});
+  t.after(()=>{delete process.env.AUTH_TRUSTED_IP_HEADER;});
   process.env.AUTH_TRUSTED_IP_HEADER="x-test-ip";
   const probes=[{email:"a@example.org",ip:"192.0.2.1"},{email:"b@example.org",ip:"2001:db8::2"}];
-  audit.exec("create table auth_audit(id,time,action,subject,network)");
   for(const {email,ip} of probes) await recordAttempt(db,"login",email,networkOf(new Headers({"x-test-ip":ip})),100);
-  for(const row of (await client.execute("select * from auth_audit")).rows)
-    audit.prepare("insert into auth_audit values(?,?,?,?,?)").run(row.id,row.time,row.action,row.subject,row.network);
-  checkIngress(audit,probes,101);
-  assert.throws(()=>checkIngress(audit,[probes[0],probes[0]],101),/distinct networks/);
-  assert.throws(()=>checkIngress(audit,probes,100+authPolicy.probeWindow),/mismatched/);
-  assert.throws(()=>checkIngress(audit,[{...probes[0],ip:"192.0.2.9"},probes[1]],101),/mismatched/);
+  await checkIngress(client,probes,101);
+  await assert.rejects(()=>checkIngress(client,[probes[0],probes[0]],101),/distinct networks/);
+  await assert.rejects(()=>checkIngress(client,probes,100+authPolicy.probeWindow),/mismatched/);
+  await assert.rejects(()=>checkIngress(client,[{...probes[0],ip:"192.0.2.9"},probes[1]],101),/mismatched/);
 });
 
 import { attemptDecision } from "../src/lib/auth-limit.ts";
