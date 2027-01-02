@@ -1,8 +1,9 @@
 "use server";
+import { messages } from "@/lib/messages";
 import { authPolicy } from "@/lib/server-policy";
 
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { getDb } from "@/db";
 import { users } from "@/db/schema";
 import { eq } from "drizzle-orm";
@@ -95,8 +96,9 @@ export async function finishSignup(data: FormData) {
       },
     );
     if (!ok) return invalid;
-  } catch {
-    return invalid;
+  } catch (error) {
+    unstable_rethrow(error);
+    return { code: messages.account };
   }
   await loginOutcome(attempt, "success");
   redirect("/");

@@ -33,11 +33,13 @@ function measure(table: string, alias: string) {
   return [ref+"::text",sheet,payer,cost].map(expr=>expr.replaceAll("@", alias+"."));
 }
 
-const rebuild = Object.keys(measures).map(table =>
+export const meteredTables = Object.keys(measures);
+export const meterVersion = "meter-1";
+export const rebuild = Object.keys(measures).map(table =>
   `select '${table}',${measure(table,"r").join(",")} from ${table} r`).join(" union all ");
 
 export function installStorage(client: Pool) {
-  return install(client, "meter-1", `
+  return install(client, meterVersion, `
     create or replace function binder_delta(p integer, change bigint) returns void language plpgsql as $$
     begin
       if current_setting('binder.meter',true)='on' then

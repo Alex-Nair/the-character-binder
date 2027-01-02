@@ -1,18 +1,21 @@
 "use client";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AuthForm } from "@/components/auth-form";
 import { Card } from "@/components/ui/card";
 import { resetPassword } from "./server";
 export default function Client() {
   const [token, setToken] = useState<string>();
+  const mounted = useRef(false);
   useLayoutEffect(() => {
+    mounted.current = true;
     let active = true;
     const clear = () => setToken("");
     function readLink() {
       if (!active || !location.hash) return;
       const value = new URLSearchParams(location.hash.slice(1)).get("k");
-      history.replaceState(null, "", location.pathname);
+      // Preserve the router entry while removing the secret fragment.
+      history.replaceState(history.state, "", location.pathname);
       setToken(value && /^[\w-]{43}$/.test(value) ? value : "");
     }
     window.addEventListener("hashchange", readLink);
@@ -20,7 +23,10 @@ export default function Client() {
     queueMicrotask(readLink);
     return () => {
       active = false;
-      clear();
+      // A Strict Mode effect replay immediately reattaches after cleanup.
+      // Only discard a consumed fragment when the page actually leaves.
+      mounted.current = false;
+      queueMicrotask(() => { if (!mounted.current) clear(); });
       window.removeEventListener("hashchange", readLink);
       window.removeEventListener("pagehide", clear);
     };

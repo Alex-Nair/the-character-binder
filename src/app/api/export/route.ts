@@ -1,3 +1,5 @@
+import { messages } from "@/lib/messages";
+import { unstable_rethrow } from "next/navigation";
 import { validId } from "@/db/id";
 import { getSession } from "@/lib/account";
 import { getDb } from "@/db";
@@ -15,9 +17,9 @@ export async function POST(request: Request) {
   const id = Number(url.searchParams.get("id"));
   if (!validId(id) || (type !== "character" && type !== "blueprint"))
     return failure("Invalid sheet.", 400);
-  const session = await getSession();
-  if (!session) return failure("Sign in again to download a backup.", 401);
   try {
+    const session = await getSession();
+    if (!session) return failure("Sign in again to download a backup.", 401);
     const {name,stream} = await exportSheet(await getDb(),Number(session.user.id),id,type==="blueprint",archive);
     const safe = Array.from(name.replace(/[^\p{L}\p{N} _-]/gu,"_")).slice(0,100).join("");
     const suffix = "." + type + (archive ? ".offline-archive.json" : ".json");
@@ -30,7 +32,8 @@ export async function POST(request: Request) {
       "X-Accel-Buffering":"no",
     }});
   } catch (error) {
+    unstable_rethrow(error);
     if (error instanceof ArchiveOnly) return failure("ARCHIVE: " + error.message, 409);
-    return error instanceof Validation ? failure(error.message,400) : failure("Unable to download this sheet.",500);
+    return error instanceof Validation ? failure(error.message,400) : failure(messages.retry,500);
   }
 }

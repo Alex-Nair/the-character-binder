@@ -1,13 +1,13 @@
 "use server";
 import { validId } from "@/db/id";
 import { consistentRead } from "@/db/auth-storage";
+import { contentError } from "./action-error";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/account";
 import { getDb } from "@/db";
 import { listSheets } from "./list";
 import { duplicate, migrate, type Migration } from "./transfer";
-import { Validation } from "./mutate";
 import { snapshot } from "./data";
 
 async function userId() {
@@ -20,21 +20,15 @@ export async function copySheet(
   action: "clone" | "convert",
   form: FormData,
 ) {
-  const user = await userId();
-  let result;
   try {
-    result = await duplicate(await getDb(), user, id, action, form);
+    const user = await userId();
+    const result = await duplicate(await getDb(), user, id, action, form);
+    const path = result.isBlueprint ? "/blueprints" : "/characters";
+    revalidatePath(path);
+    redirect(path + "/" + result.id);
   } catch (error) {
-    return {
-      form:
-        error instanceof Validation
-          ? error.message
-          : "Could not copy this sheet.",
-    };
+    return { form: contentError(error, "library") };
   }
-  const path = result.isBlueprint ? "/blueprints" : "/characters";
-  revalidatePath(path);
-  redirect(path + "/" + result.id);
 }
 export async function destinations() {
   const { owned, shared } = await listSheets(
@@ -67,15 +61,10 @@ export async function parents(id: number) {
   };
 }
 export async function transfer(request: Migration) {
-  const user = await userId();
   try {
+    const user = await userId();
     return { renamed: await migrate(await getDb(), user, request) };
   } catch (e) {
-    return {
-      error:
-        e instanceof Validation
-          ? e.message
-          : "Migration failed. No changes were saved.",
-    };
+    return { error: contentError(e, "transfer") };
   }
 }

@@ -17,6 +17,7 @@ export const storagePolicy = {
 
 // Exports have their own ledger. A single oversized export can start from empty.
 export const exportPolicy = { ...storagePolicy }; // Override burst, byte thresholds or timings here.
+export const accountingInterval = 60 * minute; // Compare item and owner totals hourly in the maintenance worker.
 export const maintenanceInterval = 5 * minute; // Operator-run monitoring and cleanup loop
 export const authPolicy = {
   ttl: 10 * minute, // Challenge lifetime

@@ -123,14 +123,15 @@ export async function allowAttempt(action: Action, identity: string) {
   }
   return attemptDecision(await getDb(), action, identity, source);
 }
-export async function loginOutcome(id: number, outcome: "invalid" | "challenge" | "success" | "delivery-error") {
+export type LoginOutcome = "invalid" | "challenge" | "success" | "delivery-error" | "service-error";
+export async function loginOutcome(id: number, outcome: LoginOutcome) {
   const db = await getDb();
   await settleAttempt(db, id, outcome);
 }
 
 // Charge the full cost up front. Only completed, server-verified work earns
 // a partial refund. A previous success never discounts a failed attempt.
-export function settleAttempt(db: DB, id: number, outcome: "invalid" | "challenge" | "success" | "delivery-error") {
+export function settleAttempt(db: DB, id: number, outcome: LoginOutcome) {
   return authWrite(db, async tx => {
     const [event] = await tx.update(authAudit).set({ outcome })
       .where(and(eq(authAudit.id, id), eq(authAudit.outcome, "allowed"))).returning();

@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { getDb } from "@/db";
 import { createSheet } from "@/lib/sheet/create-character";
 import { admitCopy, sheetTransaction } from "@/lib/sheet/sync";
-import { Validation } from "@/lib/sheet/mutate";
+import { contentError } from "@/lib/sheet/action-error";
 import { getSession } from "@/lib/account";
 
 async function requireUserId() {
@@ -22,25 +22,23 @@ export async function loadBlueprints() {
 }
 
 export async function createBlueprint(data: FormData) {
-  const ownerId = await requireUserId();
-  function read(key: string) {
-    const value = data.get(key);
-    return typeof value === "string" ? value.trim() : "";
-  }
-  const name = read("name");
-  const image = read("image");
-  if (!name) return { name: "Enter a blueprint name." };
-
-  const db = await getDb();
-  let blueprint;
   try {
+    const ownerId = await requireUserId();
+    function read(key: string) {
+      const value = data.get(key);
+      return typeof value === "string" ? value.trim() : "";
+    }
+    const name = read("name");
+    const image = read("image");
+    if (!name) return { name: "Enter a blueprint name." };
+
+    const db = await getDb();
     await admitCopy(db, ownerId);
-    blueprint = await sheetTransaction(db, tx => createSheet(tx,
-      { ownerId, name, system: null, image, isBlueprint: true }, null), true);
+    const blueprint = await sheetTransaction(db, tx => createSheet(tx,
+        { ownerId, name, system: null, image, isBlueprint: true }, null), true);
+    revalidatePath("/blueprints");
+    redirect(`/blueprints/${blueprint.id}`);
   } catch (error) {
-    if (error instanceof Validation) return { name: error.message };
-    throw error;
+    return { form: contentError(error, "library") };
   }
-  revalidatePath("/blueprints");
-  redirect(`/blueprints/${blueprint.id}`);
 }

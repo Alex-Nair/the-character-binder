@@ -3,7 +3,7 @@ import { getSession } from "@/lib/account";
 import { getDb } from "@/db";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { Validation } from "@/lib/sheet/mutate";
+import { contentError } from "@/lib/sheet/action-error";
 import { partyList, changeParty } from "@/lib/parties";
 async function userId() {
   const session = await getSession();
@@ -15,11 +15,12 @@ export async function loadParties() {
   return partyList(await getDb(), user);
 }
 export async function saveParty(form: FormData) {
-  const user = await userId();
-  const error = await changeParty(await getDb(), user, form).catch(e => {
-    if (e instanceof Validation) return e.message;
-    throw e;
-  });
-  if (error) return error;
-  revalidatePath("/parties");
+  try {
+    const user = await userId();
+    const error = await changeParty(await getDb(), user, form);
+    if (error) return error;
+    revalidatePath("/parties");
+  } catch (error) {
+    return contentError(error, "party");
+  }
 }

@@ -1,3 +1,5 @@
+import { formLifecycle } from "./form-lifecycle.mjs";
+import { workflows } from "./workflows.mjs";
 import { temporaryPostgres } from "../fixtures/postgres.mjs";
 // Run from the project root, with Playwright Core installed as described in STORAGE.md.
 import assert from "node:assert/strict";
@@ -24,7 +26,7 @@ const hidden = locator=>locator.waitFor({state:"hidden"});
 const input = page=>page.locator('[role="dialog"] input[name="name"]');
 const click = async(page,name)=>button(page,name).click();
 try {
-  execFileSync(process.execPath,["node_modules/drizzle-kit/bin.js","push","--force"],{stdio:"pipe"});
+  execFileSync(process.execPath,["node_modules/drizzle-kit/bin.js","migrate"],{stdio:"pipe"});
   const {getDb}=await import("../../src/db/index.ts");
   const {createAuth}=await import("../../src/lib/auth.ts");
   const {meteredWrite}=await import("../../src/lib/storage.ts");
@@ -40,7 +42,7 @@ try {
     await context.addCookies([{name:cookie.slice(0,split),value:cookie.slice(split+1),url:origin,httpOnly:true}]);
     const page=await context.newPage();
     page.setDefaultTimeout(12000);
-    page.on("pageerror",error=>console.error("Page error",error.message.slice(0,250)));
+    page.on("pageerror",()=>console.error("Unexpected browser error"));
     return page;
   }
   const owner=await player("Owner"), peer=await player("Player");
@@ -50,7 +52,10 @@ try {
     await tx.execute(sql`insert into categories(sheet_id,name) values(1,'Equipment')`);
     await tx.execute(sql`insert into sheet_access(sheet_id,user_id,write_access) values(1,2,false)`);
   });
-  server=spawn(process.execPath,["node_modules/next/dist/bin/next","dev","--hostname","127.0.0.1","--port",String(port)],{stdio:["ignore","ignore","inherit"]});
+  server=spawn(process.execPath,["node_modules/next/dist/bin/next",process.argv.includes("--production")?"start":"dev","--hostname","127.0.0.1","--port",String(port)],{stdio:["ignore","ignore","inherit"],env:{
+    ...process.env,RESEND_API:"mock",BINDER_TEST_MAIL:dir+"/mail.jsonl",
+    NODE_OPTIONS:"--require=./tests/browser/mailbox.cjs"
+  }});
   for(let i=0;i<120;i++){
     if(server.exitCode!==null) throw Error("Dev server stopped");
     try { await fetch(origin+"/characters",{redirect:"manual"});break; }
@@ -62,6 +67,8 @@ try {
     // Wait for hydration before interacting with server-rendered controls.
     await page.waitForResponse(r=>r.request().method()==="POST" && r.url()===origin+"/characters/1" && r.ok(),{timeout:30000});
   }
+  await formLifecycle(browser,origin);
+  await workflows(browser,origin,db,dir);
   await open(owner);
   await open(peer);
   assert.equal(await button(peer,"Add to sheet").count(),0);
@@ -99,6 +106,18 @@ try {
   await input(peer).fill("Peer draft");
   await click(owner,"Edit Equipment");
   await input(owner).fill("Owner edit");
+  const held=await db.$client.connect();
+  try {
+    await held.query("begin");
+    await held.query("select id from sheets where id=1 for update");
+    await click(owner,"Save");
+    await visible(owner.getByText(/sheet is busy/i));
+    assert.equal(await input(owner).inputValue(),"Owner edit");
+    assert.equal((await held.query("select name from categories where id=1")).rows[0].name,"Equipment");
+  } finally {
+    await held.query("rollback");
+    held.release();
+  }
   await click(owner,"Save");
   await visible(button(owner,"Edit Owner edit"));
   const prompt=peer.waitForEvent("dialog").then(async dialog=>{
@@ -127,7 +146,8 @@ try {
   await owner.goto("/characters");
   await click(owner,"New Character");
   await owner.locator('input[type="file"]').setInputFiles(path);
-  await owner.waitForURL(origin+"/characters/2",{timeout:60000});
+  await owner.waitForURL(url=>/^\/characters\/\d+$/.test(url.pathname) && url.pathname!=="/characters/1",{timeout:60000});
+  const restoredId=Number(new URL(owner.url()).pathname.split("/").pop());
   await visible(button(owner,"Edit Owner edit"));
   console.log("PASS native streamed attachment, restore and navigation to the new sheet");
 
@@ -144,7 +164,7 @@ try {
   // Grow the sheet after the editor loads. JSON escaping takes this field past
   // 50 MB even though it consumes only about 25 MB of logical storage.
   await click(owner,"Character settings");
-  await meteredWrite(db,tx=>tx.execute(sql`update sheets set image=${'"'.repeat(25000001)} where id=2`));
+  await meteredWrite(db,tx=>tx.execute(sql`update sheets set image=${'"'.repeat(25000001)} where id=${restoredId}`));
   await click(owner,"Download JSON");
   await visible(button(owner,"Download offline archive"));
   assert.match(await owner.getByRole("alert").last().innerText(),/offline use only/);

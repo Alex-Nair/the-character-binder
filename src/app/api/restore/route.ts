@@ -1,3 +1,5 @@
+import { messages } from "@/lib/messages";
+import { unstable_rethrow } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/lib/account";
 import { getDb } from "@/db";
@@ -14,11 +16,11 @@ export async function POST(request: Request) {
   const type = url.searchParams.get("type");
   if (type !== "blueprint" && type !== "character")
     return Response.json({ error: "Invalid sheet type." }, { status: 400 });
-  const session = await getSession();
-  if (!session) return Response.json({ error: "Sign in again to restore a backup." }, { status: 401 });
-  const user = Number(session.user.id);
-  const db = await getDb();
   try {
+    const session = await getSession();
+    if (!session) return Response.json({ error: "Sign in again to restore a backup." }, { status: 401 });
+    const user = Number(session.user.id);
+    const db = await getDb();
     const declared = Number(request.headers.get("content-length"));
     if (declared > backupLimit) throw new Validation(sizeError);
     await admit(db, user, user);
@@ -27,7 +29,8 @@ export async function POST(request: Request) {
     revalidatePath("/" + type + "s");
     return Response.json({ id: sheet.id });
   } catch (error) {
+    unstable_rethrow(error);
     if (error instanceof Validation) return Response.json({ error: error.message }, { status: 400 });
-    return Response.json({ error: "Could not restore this backup." }, { status: 500 });
+    return Response.json({ error: messages.library }, { status: 500 });
   }
 }

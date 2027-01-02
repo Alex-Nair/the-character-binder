@@ -1,4 +1,5 @@
 "use client";
+import { messages } from "@/lib/messages";
 
 import {
   useActionState,
@@ -153,7 +154,7 @@ export default function AccountClient({
       if (mode in labels) setNotice(labels[mode as keyof typeof labels] + " changed successfully.");
     } catch (error) {
       unstable_rethrow(error);
-      setErrors({ form: "Could not complete the request. Please try again." });
+      setErrors({ form: messages.account });
     } finally {
       setPending(false);
     }

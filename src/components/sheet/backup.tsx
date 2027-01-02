@@ -1,13 +1,13 @@
 "use client";
+import { messages } from "@/lib/messages";
 import { useRef, useState } from "react";
 import { unstable_rethrow, useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 
 // A native attachment download avoids holding a second copy of the JSON in
 // browser memory. Only an error response navigates the target frame.
-export function DownloadBackup({sheet, limit}: {
+export function DownloadBackup({sheet}: {
   sheet: { id: number; isBlueprint: boolean };
-  limit: number;
 }) {
   const [error,setError] = useState("");
   const type = sheet.isBlueprint ? "blueprint" : "character";
@@ -63,10 +63,10 @@ export function LoadBackup({
             const result = await response.json();
             if (response.ok && Number.isSafeInteger(result.id))
               router.push("/" + type + "s/" + result.id);
-            else setError(result.error ?? "Unable to restore this backup.");
+            else setError(result.error ?? messages.library);
           } catch (e) {
             unstable_rethrow(e);
-            setError("Unable to restore this backup.");
+            setError(messages.library);
           } finally {
             setPending(false);
           }

@@ -35,9 +35,9 @@ export default function Client() {
           autoComplete: "email",
         },
       ]}
-      validate={async (data) => {
+      validate={async (data, signal) => {
         const result = await forgot(data);
-        if (!result.email) setSent(true);
+        if (!signal.aborted && !result.email) setSent(true);
         return result;
       }}
     >

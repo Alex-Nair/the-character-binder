@@ -1,6 +1,6 @@
 import EmbeddedPostgres from "embedded-postgres";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
@@ -47,7 +47,22 @@ export async function temporaryPostgres() {
     await server.initialise();
     await server.start();
     const url = "postgresql://binder_test:" + password + "@127.0.0.1:" + port + "/postgres";
-    return { url, close, server };
+    // Cold physical backup for the migration drill. The original cluster
+    // stays intact. Restore to a new directory under this fixture's root.
+    async function backup() {
+      await server.stop();
+      const image = join(root,"snapshot");
+      await cp(server.options.databaseDir,image,{recursive:true,errorOnExist:true,force:false});
+      await server.start();
+      return async function restore() {
+        await server.stop();
+        const restored = join(root,"restored");
+        await cp(image,restored,{recursive:true,errorOnExist:true,force:false});
+        server.options.databaseDir=restored;
+        await server.start();
+      };
+    }
+    return { url, close, server, backup };
   } catch (error) {
     await close();
     throw error;

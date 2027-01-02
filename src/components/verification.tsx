@@ -1,4 +1,5 @@
 "use client";
+import { messages } from "@/lib/messages";
 import { useState, type SubmitEvent } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { Input } from "@/components/ui/input";
@@ -26,7 +27,7 @@ export function Verification({
       setError(result.code ?? "");
     } catch (e) {
       unstable_rethrow(e);
-      setError("Could not verify the code. Try again.");
+      setError(messages.account);
     } finally {
       setPending(false);
     }

@@ -1,3 +1,4 @@
+import { messages } from "@/lib/messages";
 import { useEffect, useState } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { destinations, parents, transfer } from "@/lib/sheet/transfer-actions";
@@ -113,9 +114,7 @@ export function MigrationDialog({
                 else setError(response.error);
               } catch (e) {
                 unstable_rethrow(e);
-                setError(
-                  "Unable to confirm migration. Check the destination before retrying.",
-                );
+                setError(messages.transfer);
               } finally {
                 setBusy(false);
               }

@@ -1,4 +1,5 @@
 "use client";
+import { messages } from "@/lib/messages";
 import { useState, useLayoutEffect, useRef, type SubmitEvent } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { DownloadBackup } from "./backup";
@@ -84,6 +85,12 @@ export function SheetEditor({
     setData(initial);
   }
   const { sheet, role } = data;
+  // Use the authorized, live sheet. Also update after a collaborator renames it.
+  useLayoutEffect(() => {
+    const previous = document.title;
+    document.title = sheet.name;
+    return () => { document.title = previous; };
+  }, [sheet.name]);
   const delayed = useSheetSync(data, setData, setModal, pollSheet);
   const write = role !== "READER";
   const category = data.Category.find((c) => c.id === selected);
@@ -192,7 +199,7 @@ export function SheetEditor({
     } catch (e) {
       unstable_rethrow(e);
       if (mode === "Execute") setModal({ mode: "EventError", kind, row });
-      setError("Unable to save this change. Please try again.");
+      setError(messages.sheet);
     } finally {
       if (dialog) setBusy(false);
     }
@@ -553,7 +560,7 @@ export function SheetEditor({
                       Convert to Blueprint
                     </Button>
                   )}
-                  <DownloadBackup sheet={sheet} limit={data.restoreLimit} />
+                  <DownloadBackup sheet={sheet} />
                   {role === "OWNER" && (
                     <>
                       <Button onClick={() => open({ mode: "Share" })}>

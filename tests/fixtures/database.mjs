@@ -1,6 +1,6 @@
 import { installStorage } from "../../src/db/storage.ts";
 import { after } from "node:test";
-import { readFile, readdir } from "node:fs/promises";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { temporaryPostgres } from "./postgres.mjs";
 import { createPool } from "../../src/db/pool.ts";
 import { installGuards } from "../../src/db/guards.ts";
@@ -18,10 +18,9 @@ export async function database(t) {
   const client = createPool(url.href);
   t.after(() => client.end());
   await client.query('create schema '+name);
-  for (const dir of (await readdir("drizzle")).sort()) {
-    await client.query(await readFile("drizzle/" + dir + "/migration.sql", "utf8"));
-  }
+  const db = drizzle({client,relations});
+  await migrate(db,{migrationsFolder:"drizzle",migrationsSchema:name});
   await installGuards(client);
   await installStorage(client);
-  return { client, db: drizzle({client, relations}), url: url.href };
+  return { client, db, url: url.href };
 }

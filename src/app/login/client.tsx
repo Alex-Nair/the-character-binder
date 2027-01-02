@@ -9,7 +9,14 @@ import { validateLogin, finishLogin } from "./server";
 
 export default function LoginClient() {
   const [challenge, setChallenge] = useState<FormData | null>(null);
-  useLayoutEffect(() => () => setChallenge(null), []);
+  useLayoutEffect(() => {
+    const clear = () => setChallenge(null);
+    window.addEventListener("pagehide", clear);
+    return () => {
+      window.removeEventListener("pagehide", clear);
+      clear();
+    };
+  }, []);
   if (challenge) return (
     <div className="grid flex-1 place-items-center px-5">
       <Card className="w-full max-w-md p-8">
@@ -34,15 +41,16 @@ export default function LoginClient() {
           to reset it.
         </p>
       }
-      validate={async data => {
+      validate={async (data, signal) => {
         const result = await validateLogin(data);
+        if (signal.aborted) return {};
         if ("challenge" in result && result.challenge) {
           data.set("challenge", result.challenge);
           data.set("email", result.email);
           setChallenge(data);
           return {};
         }
-        return { username: result.username, password: result.password };
+        return "username" in result ? { username: result.username } : { password: result.password };
       }}
       fields={[
         {

@@ -1,4 +1,3 @@
-import { storagePolicy } from "../server-policy";
 import { evaluate } from "./runtime";
 import { and, eq, inArray } from "drizzle-orm";
 import type { getDb } from "@/db";
@@ -149,7 +148,6 @@ export async function renderSheet(
   const reader = role === "READER";
   return {
     sheet,
-    restoreLimit: storagePolicy.hardBytes,
     role,
     access: access.sort(order),
     Category: cats.sort(order),

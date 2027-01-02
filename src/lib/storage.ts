@@ -8,7 +8,7 @@ import { storagePolicy, exportPolicy } from "./server-policy";
 import { Validation } from "./sheet/mutate";
 
 const full = "The owner's storage allowance is full. Back up or remove content to free space.";
-const diskFull = "Unable to save this change right now. Please try again later.";
+const aggregateLimitMessage = "Unable to save this change right now. Please try again later.";
 
 export function spend(previous: Budget | undefined, bytes: number, now: number,
   limits: StorageLimits, exporting = false) {
@@ -37,7 +37,7 @@ export async function admit(db: DB | Tx, actor: number, owner: number | null,
   if (owner !== null && await usage(db, owner) + bytes > limits.accountBytes)
     throw new Validation(full);
   if (owner !== null && limits.aggregateBytes !== null && await usage(db, 0) + bytes > limits.aggregateBytes)
-    throw new Validation(diskFull);
+    throw new Validation(aggregateLimitMessage);
 }
 
 export async function reserveExport(tx: Tx, actor: number, bytes: number, now = Date.now()) {
@@ -71,7 +71,7 @@ export async function meteredWrite<T>(db: DB, work: (tx: Tx) => Promise<T>,
     }
     if (limits.aggregateBytes !== null && changes.reduce((sum,c)=>sum+c.delta,0)>0) {
       await tx.execute(sql`select pg_advisory_xact_lock(742017,0)`);
-      if (await usage(tx,0)>limits.aggregateBytes) throw new Validation(diskFull);
+      if (await usage(tx,0)>limits.aggregateBytes) throw new Validation(aggregateLimitMessage);
     }
     return result;
   });

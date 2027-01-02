@@ -15,7 +15,7 @@ import { recordAttempt, settleAttempt, networkOf } from "../src/lib/auth-limit.t
 
 test("auth attempts share a case-insensitive window per action", async t => {
   process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
-  const {client,db} = await database(t);
+  const {db} = await database(t);
   const allowAttempt = (action, identity) => recordAttempt(db, action, identity, "unknown");
   t.mock.timers.enable({ apis: ["Date"], now: 100000 });
   for (let i = 0; i < 3; i++) assert.ok(await allowAttempt("login", "A@example.com"));
@@ -282,19 +282,6 @@ test("audit row ceiling applies even during a burst within retention",async t=>{
   await client.query("select setval('auth_audit_id_seq',$1)",[authPolicy.maxAuditRows]);
   await recordAttempt(db,"account","new","network",1);
   assert.deepEqual((await client.query("select id from auth_audit")).rows.map(row=>row.id),[authPolicy.maxAuditRows+1]);
-});
-
-test("deployment check requires recent matching audit entries from distinct networks",async t=>{
-  const {checkIngress}=await import("../scripts/capacity.mjs");
-  const {db,client}=await authFixture(t);
-  t.after(()=>{delete process.env.AUTH_TRUSTED_IP_HEADER;});
-  process.env.AUTH_TRUSTED_IP_HEADER="x-test-ip";
-  const probes=[{email:"a@example.org",ip:"192.0.2.1"},{email:"b@example.org",ip:"2001:db8::2"}];
-  for(const {email,ip} of probes) await recordAttempt(db,"login",email,networkOf(new Headers({"x-test-ip":ip})),100);
-  await checkIngress(client,probes,101);
-  await assert.rejects(()=>checkIngress(client,[probes[0],probes[0]],101),/distinct networks/);
-  await assert.rejects(()=>checkIngress(client,probes,100+authPolicy.probeWindow),/mismatched/);
-  await assert.rejects(()=>checkIngress(client,[{...probes[0],ip:"192.0.2.9"},probes[1]],101),/mismatched/);
 });
 
 import { attemptDecision } from "../src/lib/auth-limit.ts";

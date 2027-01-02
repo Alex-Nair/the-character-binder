@@ -22,8 +22,9 @@ export async function install(client: Pool, version: string, ddl: string) {
   }
 }
 
+export const guardVersion = "guards-1";
 export function installGuards(client: Pool) {
-  return install(client, "guards-1", `
+  return install(client, guardVersion, `
     create or replace function binder_identifier() returns trigger language plpgsql as $$
     begin
       if tg_op <> 'INSERT' then

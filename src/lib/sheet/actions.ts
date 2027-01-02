@@ -1,7 +1,9 @@
+import { sheetSaveError } from "@/db/errors";
 import { validId } from "@/db/id";
 import "server-only";
 import { consistentRead } from "@/db/auth-storage";
-import { redirect } from "next/navigation";
+import { messages } from "@/lib/messages";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getDb } from "@/db";
 import { getSession } from "@/lib/account";
@@ -34,9 +36,9 @@ export function sheetActions(blueprint: boolean) {
     return load(id, user);
   }
   async function saveSheet(id: number, form: FormData) {
-    const user = await userId(id);
     const logs: string[] = [];
     try {
+      const user = await userId(id);
       const result = await writeSheet(
         await getDb(),
         id,
@@ -60,9 +62,10 @@ export function sheetActions(blueprint: boolean) {
       revalidatePath(path);
       return { ...result, logs };
     } catch (e) {
+      unstable_rethrow(e);
       if (e instanceof Validation)
         return { error: e.message, field: e.field, logs };
-      throw e;
+      return { error: sheetSaveError(e) ?? messages.sheet, field: "", logs: [] };
     }
   }
 

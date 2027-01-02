@@ -9,7 +9,14 @@ import { validateSignup, finishSignup } from "./server";
 
 export default function SignupClient() {
   const [challenge, setChallenge] = useState<FormData | null>(null);
-  useLayoutEffect(() => () => setChallenge(null), []);
+  useLayoutEffect(() => {
+    const clear = () => setChallenge(null);
+    window.addEventListener("pagehide", clear);
+    return () => {
+      window.removeEventListener("pagehide", clear);
+      clear();
+    };
+  }, []);
   if (challenge)
     return (
       <div className="grid flex-1 place-items-center px-5">
@@ -28,8 +35,9 @@ export default function SignupClient() {
   return (
     <AuthForm
       title="Signup"
-      validate={async (data) => {
+      validate={async (data, signal) => {
         const result = await validateSignup(data);
+        if (signal.aborted) return {};
         if ("challenge" in result) {
           data.set("challenge", result.challenge);
           setChallenge(data);

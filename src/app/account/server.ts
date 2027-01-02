@@ -1,4 +1,5 @@
 "use server";
+import { messages } from "@/lib/messages";
 import { validId } from "@/db/id";
 import { authWrite, lockUser } from "@/db/auth-storage";
 import { authPolicy } from "@/lib/server-policy";
@@ -7,7 +8,7 @@ import { and, eq, exists, gt } from "drizzle-orm";
 import { headers } from "next/headers";
 import { rotatePassword, verifiedCredential } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { getDb } from "@/db";
 import { accounts, users, sessions } from "@/db/schema";
 import { revokeSession } from "@/lib/account-sessions";
@@ -225,8 +226,9 @@ export async function finishEmail(data: FormData): Promise<Errors> {
       String(data.get("code")),
     );
     if (!ok) return invalid;
-  } catch {
-    return invalid;
+  } catch (error) {
+    unstable_rethrow(error);
+    return { code: messages.account };
   }
   revalidatePath("/", "layout");
   const change = data.has("purpose") ? "email verification setting" : "email address";

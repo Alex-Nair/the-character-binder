@@ -1,4 +1,5 @@
 "use client";
+import { messages } from "@/lib/messages";
 import { useState, useEffect } from "react";
 import { unstable_rethrow } from "next/navigation";
 import { Plus, Pencil, UserPlus } from "lucide-react";
@@ -201,7 +202,7 @@ export default function Client({ groups, characters }: Props) {
                   else open(null);
                 } catch (e) {
                   unstable_rethrow(e);
-                  setError("Unable to save this change. Please try again.");
+                  setError(messages.party);
                 } finally {
                   setBusy(false);
                 }

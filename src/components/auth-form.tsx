@@ -1,4 +1,5 @@
 "use client";
+import { messages } from "@/lib/messages";
 
 import { unstable_rethrow } from "next/navigation";
 import {
@@ -31,7 +32,7 @@ export function AuthForm({
 }: {
   title: string;
   fields: Field[];
-  validate: (data: FormData) => Promise<Errors>;
+  validate: (data: FormData, signal: AbortSignal) => Promise<Errors>;
   children: ReactNode;
   beforeSubmit?: ReactNode;
 }) {
@@ -41,28 +42,54 @@ export function AuthForm({
 
   const formRef = useRef<HTMLFormElement>(null);
 
-  // Next.js may hide this route and reuse the same input elements later.
+  const [ready, setReady] = useState(false);
+  const lifetime = useRef<AbortController | null>(null);
+
+  // Keep uncontrolled fields editable while JS loads. React replays layout
+  // effects synchronously in development. Defer only the destructive cleanup
+  // so a reattached form keeps keystrokes and browser autofill.
   useLayoutEffect(() => {
-    const form = formRef.current;
-    const clear = () => {
-      form?.reset();
+    const form = formRef.current!;
+    const attach = () => {
+      lifetime.current = new AbortController();
+    };
+    function clear() {
+      lifetime.current?.abort();
+      lifetime.current = null;
+      form.reset();
+      setPending(false);
       setErrors({});
       setFailure("");
-    };
+    }
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) {
+        clear();
+        attach();
+      }
+    }
+    attach();
+    queueMicrotask(() => { if (lifetime.current) setReady(true); });
     window.addEventListener("pagehide", clear);
+    window.addEventListener("pageshow", restore);
     return () => {
       window.removeEventListener("pagehide", clear);
-      clear();
+      window.removeEventListener("pageshow", restore);
+      lifetime.current?.abort();
+      lifetime.current = null;
+      queueMicrotask(() => { if (!lifetime.current) clear(); });
     };
   }, []);
 
   async function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
+    const signal = lifetime.current?.signal;
+    if (!ready || pending || !signal) return;
     const form = event.currentTarget;
     setPending(true);
     setFailure("");
     try {
-      const result = await validate(new FormData(form));
+      const result = await validate(new FormData(form), signal);
+      if (signal.aborted) return;
       setErrors(result);
       const first = fields.find(({ name }) => result[name]);
       if (first)
@@ -70,9 +97,9 @@ export function AuthForm({
     } catch (error) {
       // Successful auth actions redirect by throwing a Next.js navigation signal.
       unstable_rethrow(error);
-      setFailure("Could not check your details. Please try again.");
+      if (!signal.aborted) setFailure(messages.account);
     } finally {
-      setPending(false);
+      if (!signal.aborted) setPending(false);
     }
   }
 
@@ -82,6 +109,7 @@ export function AuthForm({
         <h1 className="text-center text-3xl font-bold">{title}</h1>
         <form
           ref={formRef}
+          data-ready={ready}
           method="post"
           noValidate
           onSubmit={submit}
@@ -126,7 +154,7 @@ export function AuthForm({
           )}
           <Button
             type="submit"
-            disabled={pending}
+            disabled={!ready || pending}
             className="h-11 w-full bg-emerald-400 font-semibold text-emerald-950 hover:bg-emerald-300"
           >
             {pending ? "Checking…" : title}

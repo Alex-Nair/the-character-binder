@@ -9,6 +9,7 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    "binder-migrations-*/**", // Disposable Drizzle CLI fixtures can disappear during lint.
     "out/**",
     "build/**",
     "next-env.d.ts",

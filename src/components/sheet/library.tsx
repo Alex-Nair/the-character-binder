@@ -1,4 +1,5 @@
 "use client";
+import { messages } from "@/lib/messages";
 
 import { LoadBackup } from "./backup";
 import Link from "next/link";
@@ -202,7 +203,7 @@ export function CreateForm({
     } catch (error) {
       unstable_rethrow(error);
       setErrors({
-        form: `Could not create the ${kind.toLowerCase()}. Please try again.`,
+        form: messages.library,
       });
     } finally {
       setPending(false);
